@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Trench Runner</title>
+<meta name="claude:search" content="Trench Runner is a playable 3D arcade shooter drawn in glowing vector lines, in the style of 1980s cockpit games. Fly through a space dogfight, weave between towers, then race down a trench and break the machine's heart. Plays on phones, iPads and computers, with a VR mode for headset browsers. Also known as a vector space shooter, trench run or rail shooter game.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#000;color:#7fe9ff;overflow:hidden;overscroll-behavior:none;
+ font:600 14px/1.2 "Avenir Next","Segoe UI",system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#app{position:fixed;inset:0;display:flex;flex-direction:column;
+ padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#view{flex:1 1 0;min-height:0;min-width:0;position:relative}
+#c{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:none}
+#deck{flex:none;display:flex;flex-direction:column;border-top:1px solid #123b46;background:#02090c}
+#bar{display:flex;gap:8px;padding:6px 10px;justify-content:center}
+button{font:inherit;color:#7fe9ff;background:#06161c;border:1px solid #1d5665;border-radius:8px;min-height:44px;padding:0 16px;cursor:pointer}
+button:active{background:#0d3440}
+button:focus-visible{outline:2px solid #ffc94a}
+button[hidden]{display:none}
+#vr{color:#1a0f00;background:#ffc94a;border-color:#ffc94a}
+#pads{display:none;flex:1;min-height:0;gap:10px;margin:0 10px 10px}
+.pad{position:relative;flex:1;min-width:0;border:1px solid #1d5665;border-radius:16px;
+ background:linear-gradient(#0c2b35,#0c2b35) 50% 0/1px 100% no-repeat,linear-gradient(#0c2b35,#0c2b35) 0 50%/100% 1px no-repeat,#030e12}
+.pad i{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px;border-radius:50%;border:2px solid #7fe9ff;pointer-events:none}
+.pad.on i{border-color:#ffc94a;background:#ffc94a33}
+.pad span{position:absolute;left:4px;right:4px;bottom:8px;text-align:center;font-size:13px;color:#4d93a3;pointer-events:none}
+.touch #deck{height:33%}
+.touch #pads{display:flex}
+#pad2{display:none}
+.split #pad2{display:block}
+.swap #pad{order:-1}
+@media(orientation:landscape){
+ .touch #app{flex-direction:row}
+ .touch #deck{height:auto;width:28%;border-top:0;border-left:1px solid #123b46}
+ .touch #bar{flex-wrap:wrap}
+ .touch.split #app{display:grid;grid-template:auto minmax(0,1fr)/23% minmax(0,1fr) 23%;grid-template-areas:"b v r" "l v r"}
+ .touch.split #deck,.touch.split #pads{display:contents}
+ .touch.split #view{grid-area:v}
+ .touch.split #bar{grid-area:b;padding:6px}
+ .touch.split .pad{margin:8px}
+ .touch.split #pad2{grid-area:l}.touch.split #pad{grid-area:r}
+ .touch.swap #pad2{grid-area:r}.touch.swap #pad{grid-area:l}
+}
+</style>
+</head>
+<body>
+<div id="app">
+ <div id="view"><canvas id="c" aria-label="Trench Runner game screen"></canvas></div>
+ <div id="deck">
+  <div id="bar"><button id="pause">Pause</button><button id="snd">Sound on</button><button id="mode">Controls: linked</button><button id="vr" hidden>Enter VR</button></div>
+  <div id="pads">
+   <div id="pad2" class="pad"><i></i><span>Steer</span></div>
+   <div id="pad" class="pad"><i></i><span>Drag to fly. Fires while you touch.</span></div>
+  </div>
+ </div>
+</div>
+<script>
+{
+'use strict';
+/* ============================================================
+   TRENCH RUNNER  v0.2  -  one file, no libraries
+   1 TUNE     numbers to play with
+   2 GL       every line on screen is one glowing quad, one draw call
+   3 FONT     stroke letters
+   4 MODELS   wireframe ships
+   5 SOUND
+   6 GAME     phases: title > space > flats > trench > boom > (repeat)
+   7 DRAW
+   8 INPUT    touch pad, mouse, keys, VR hands
+   9 LOOPS    normal screen and WebXR
+   World: x right, y up, the ship sits at z=0 and the world slides toward +z.
+   ============================================================ */
+
+/* ---------- 1 TUNE ---------- */
+const TUNE={
+  shields:6,
+  fireGap:.13,          // seconds between shots
+  assist:.028,          // aim help, radians
+  padTravel:.62,        // how much of the pad width covers the full screen
+  space:{range:80,scale:1.35, // ships can be hit once they are this close
+    kills:10,killsPerWave:3,maxKites:3,rx:7,ry:4.5},
+  flats:{time:24,speed:46,speedPerWave:5,rx:22,yLo:-3,yHi:5},
+  trench:{len:950,lenPerWave:150,speed:50,speedPerWave:5,rx:6.2,ry:4.4,gap:84,gapPerWave:-6,coreSpeed:32},
+  burrSpeed:34,burrPerWave:4,
+  vrSteer:15,           // steering speed in VR and with split keys
+  vrTilt:.5             // flight-stick lean for full speed (.5 is about 30 degrees)
+};
+const C={cyan:[.25,.85,1],blue:[.15,.35,1],dim:[.06,.24,.32],red:[1,.16,.12],amber:[1,.66,.12],
+  white:[.9,.95,1],green:[.25,1,.45],pink:[1,.25,.75]};
+const $=i=>document.getElementById(i),rnd=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>v<a?a:v>b?b:v;
+
+/* ---------- 2 GL ---------- */
+const cv=$('c'),gl=cv.getContext('webgl2',{antialias:false,alpha:false,powerPreference:'high-performance'});
+if(!gl)document.body.textContent='This game needs WebGL 2, which this browser does not offer.';
+const MAX=16000,F=10,buf=new Float32Array(MAX*F);let n=0;
+function seg(ax,ay,az,bx,by,bz,c,k=1,w=1){
+  if(n>=MAX)return;let o=n++*F;
+  buf[o]=ax;buf[o+1]=ay;buf[o+2]=az;buf[o+3]=bx;buf[o+4]=by;buf[o+5]=bz;
+  buf[o+6]=c[0]*k;buf[o+7]=c[1]*k;buf[o+8]=c[2]*k;buf[o+9]=w;
+}
+const VS=`#version 300 es
+layout(location=0) in vec2 q;layout(location=1) in vec3 a;layout(location=2) in vec3 b;layout(location=3) in vec4 c;
+uniform mat4 P,V;uniform float uW;out vec2 vp;flat out float vL;out vec3 vc;out float iz;
+void main(){
+  vec4 A=V*vec4(a,1.),B=V*vec4(b,1.);const float N=-.12;
+  if(A.z>N&&B.z>N){gl_Position=vec4(2.,2.,2.,1.);vp=vec2(0.);vL=0.;vc=vec3(0.);iz=1.;return;}
+  if(A.z>N)A=mix(B,A,(N-B.z)/(A.z-B.z));if(B.z>N)B=mix(A,B,(N-A.z)/(B.z-A.z));
+  vec4 ca=P*A,cb=P*B;vec2 asp=vec2(P[1][1]/P[0][0],1.);
+  vec2 pa=ca.xy/ca.w*asp,pb=cb.xy/cb.w*asp,d=pb-pa;float l=length(d);
+  vec2 u=l>1e-6?d/l:vec2(1.,0.),m=vec2(-u.y,u.x);float h=uW*c.a*P[1][1];
+  vec2 p=mix(pa-u*h,pb+u*h,q.x)+m*q.y*h;
+  vL=l/h;vp=vec2(mix(-1.,vL+1.,q.x),q.y);
+  iz=-1./mix(A.z,B.z,q.x);vc=c.rgb; // 1/distance runs evenly across the screen, so the fade is right on long lines
+  gl_Position=vec4(p/asp,0.,1.);
+}`;
+const FS=`#version 300 es
+precision highp float;in vec2 vp;flat in float vL;in vec3 vc;in float iz;uniform float uFog;out vec4 o;
+void main(){float d=length(vec2(max(max(-vp.x,vp.x-vL),0.),vp.y));if(d>1.)discard;
+  float core=smoothstep(.30,.12,d),halo=pow(1.-d,3.)*.42,f=1.-smoothstep(uFog*.25,uFog,1./iz);
+  o=vec4(vc*(core+halo)+vec3(core*.25)*max(vc.r,max(vc.g,vc.b)),1.)*f;}`;
+const sh=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);
+  if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(x));return x};
+const prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);
+const U={};for(const k of['P','V','uW','uFog'])U[k]=gl.getUniformLocation(prog,k);
+const vao=gl.createVertexArray();gl.bindVertexArray(vao);
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([0,-1,0,1,1,-1,1,1]),gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+const ib=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,ib);gl.bufferData(gl.ARRAY_BUFFER,buf.byteLength,gl.DYNAMIC_DRAW);
+for(const i of[1,2,3]){gl.enableVertexAttribArray(i);gl.vertexAttribDivisor(i,1)}
+function range(from){for(const[i,s,o]of[[1,3,0],[2,3,12],[3,4,24]])gl.vertexAttribPointer(i,s,gl.FLOAT,false,F*4,from*F*4+o)}
+function upload(){gl.bindVertexArray(vao);gl.bindBuffer(gl.ARRAY_BUFFER,ib);gl.bufferSubData(gl.ARRAY_BUFFER,0,buf,0,n*F)}
+function pass(P,V,from,to,w,fog){if(to<=from)return;gl.useProgram(prog);gl.uniformMatrix4fv(U.P,false,P);gl.uniformMatrix4fv(U.V,false,V);
+  gl.uniform1f(U.uW,w);gl.uniform1f(U.uFog,fog);range(from);gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,to-from)}
+function clearGL(){gl.disable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT)}
+const ID=new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
+
+/* ---------- 3 FONT  (points on a 4 x 6 grid, strokes split by |) ---------- */
+const O='100105163645413010',PP='00063645443303';
+const G={A:'0004264440|0242',B:'00063645443303|3342413000',C:'4536160501103041',D:'00062644422000',E:'46060040|0333',F:'460600|0333',
+G:'45361605011030414323',H:'0006|4046|0343',I:'1030|2026|1636',J:'4641301001',K:'0006|460340',L:'060040',M:'0006234640',N:'00064046',O,P:PP,
+Q:O+'|2240',R:PP+'|2340',S:'453616050413334241301001',T:'0646|2620',U:'060110304146',V:'062046',W:'0610233046',X:'0046|0640',Y:'062346|2320',Z:'06460040',
+0:O,1:'152620|1030',2:'05163645440040',3:'064623334241301001',4:'30360242',5:'4606043443413000',6:'36160401103041423303',7:'064620',
+8:'13040516364544331302011030414233',9:'10304245361605041343','.':'2021','!':'2622|2120','-':'1333',"'":'2624',':':'2122|2425'};
+for(const k in G)G[k]=G[k].split('|').map(s=>s.match(/../g).map(p=>[+p[0],+p[1]]));
+const tw=(s,z)=>(s.length*6-2)*z;
+function text(s,x,y,z,size,c,k=1,al=.5,w=1){
+  x-=tw(s,size)*al;
+  for(const ch of s){const g=G[ch];if(g)for(const st of g)for(let i=1;i<st.length;i++)
+    seg(x+st[i-1][0]*size,y+st[i-1][1]*size,z,x+st[i][0]*size,y+st[i][1]*size,z,c,k,w);x+=6*size}
+}
+
+/* ---------- 4 MODELS ---------- */
+const mdl=(v,e)=>({v,e});
+const BURR=(()=>{const v=[[0,0,0]],e=[];for(let i=0;i<8;i++){const a=i*Math.PI/4,r=i%2?.55:1.15;v.push([Math.cos(a)*r,Math.sin(a)*r,0])}
+  for(let i=0;i<8;i++)e.push([i+1,(i+1)%8+1]);return mdl(v,e)})();
+const GUN=mdl([[-1,-1,0],[1,-1,0],[1,1,0],[-1,1,0],[0,0,1.8],[0,0,3]],[[0,1],[1,2],[2,3],[3,0],[0,4],[1,4],[2,4],[3,4],[4,5]]);
+const HARROW=(()=>{ // a planet-eating drill, shaped like a spinning top
+  const v=[],e=[],N=12,R=[[70,6],[52,26],[40,40],[24,58],[14,34],[2,64],[-12,44],[-34,30],[-62,14],[-92,2]];
+  R.forEach(([y,r],j)=>{for(let i=0;i<N;i++){const a=i/N*Math.PI*2+j*.12;v.push([Math.cos(a)*r,y,Math.sin(a)*r]);
+    e.push([j*N+i,j*N+(i+1)%N]);if(j&&i%2==0)e.push([j*N+i,(j-1)*N+i])}});return mdl(v,e)})();
+function rot(y,p,r){const a=Math.cos(y),b=Math.sin(y),c=Math.cos(p),d=Math.sin(p),e=Math.cos(r),f=Math.sin(r);
+  return[a*e+b*d*f,-a*f+b*d*e,b*c, c*f,c*e,-d, -b*e+a*d*f,b*f+a*d*e,a*c]}
+const mv=(m,v)=>[m[0]*v[0]+m[1]*v[1]+m[2]*v[2],m[3]*v[0]+m[4]*v[1]+m[5]*v[2],m[6]*v[0]+m[7]*v[1]+m[8]*v[2]];
+const mvT=(m,v)=>[m[0]*v[0]+m[3]*v[1]+m[6]*v[2],m[1]*v[0]+m[4]*v[1]+m[7]*v[2],m[2]*v[0]+m[5]*v[1]+m[8]*v[2]];
+const place=(m,p,R,s)=>m.v.map(v=>{const q=mv(R,v);return[p.x+q[0]*s,p.y+q[1]*s,p.z+q[2]*s]});
+function model(m,p,R,s,c,k=1,w=1){const v=place(m,p,R,s);for(const[a,b]of m.e){const A=v[a],B=v[b];seg(A[0],A[1],A[2],B[0],B[1],B[2],c,k,w)}}
+
+// Enemy ships are built from solid faces, so lines on the far side of a hull stay hidden. Noses point toward +z, at you.
+function ship(parts){const m={v:[],e:[],f:[]},seen={};
+  for(const{v,f,c,two}of parts){const o=m.v.length,mid=[0,1,2].map(i=>v.reduce((q,p)=>q+p[i],0)/v.length);m.v.push(...v);
+    for(let q of f){const n=cross(v[q[0]],v[q[1]],v[q[2]]),p=v[q[0]];if(!two&&n[0]*(p[0]-mid[0])+n[1]*(p[1]-mid[1])+n[2]*(p[2]-mid[2])<0)q=q.slice().reverse();
+      const id=m.f.push({i:q.map(i=>i+o),two})-1;
+      q.forEach((x,j)=>{const y=q[(j+1)%q.length],k=o+Math.min(x,y)+'_'+(o+Math.max(x,y));if(seen[k])seen[k][3].push(id);else m.e.push(seen[k]=[x+o,y+o,c,[id]])})}}
+  return m}
+function cross(a,b,c){const u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],v=[c[0]-a[0],c[1]-a[1],c[2]-a[2]];return[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]}
+// hull: six-sided sections along z, each [z, half width, top, bottom]; x shifts the whole part sideways
+function hull(S,c,x=0){const v=[],f=[],N=6;for(const[z,w,t,b]of S){const m=(t+b)/2;v.push([x+w,m,z],[x+w*.55,t,z],[x-w*.55,t,z],[x-w,m,z],[x-w*.55,b,z],[x+w*.55,b,z])}
+  for(let j=0;j<S.length-1;j++)for(let i=0;i<N;i++){const k=(i+1)%N;f.push([j*N+i,j*N+k,j*N+N+k,j*N+N+i])}
+  f.push([0,1,2,3,4,5],[0,1,2,3,4,5].map(i=>i+(S.length-1)*N));return{v,f,c}}
+const plate=(v,c)=>({v,f:[v.map((_,i)=>i)],c,two:1}),both=(v,c)=>[plate(v,c),plate(v.map(p=>[-p[0],p[1],p[2]]),c)];
+const SHIPS={
+  // interceptor: dart hull with sickle wings that hook forward into blades
+  talon:{r:3.8,hp:1,pts:1000,col:C.green,jets:[[-.6,0,-3.5],[.6,0,-3.5]],muz:[[-2.7,.35,2.6],[2.7,.35,2.6]],m:ship([
+    hull([[4.6,.22,.12,-.14],[1.6,1,.62,-.6],[-1.4,1.35,.85,-.8],[-3.5,.85,.55,-.5]],C.green),
+    hull([[2.2,.16,.72,.5],[1,.5,1.25,.55],[-.7,.42,1.2,.75]],C.red),
+    ...both([[1.25,.1,.9],[1.2,.1,-2.7],[4.1,1.5,-2.5],[4.4,1.5,-.9]],C.green),
+    ...both([[4.4,1.5,-.9],[4.1,1.5,-2.5],[5.3,.3,-1.1],[5.6,-1.5,3.4]],C.green),
+    ...both([[2.6,.62,-1.6],[2.8,.62,-1.6],[2.75,.35,2.6],[2.65,.35,2.6]],C.amber),
+    plate([[0,.8,-1.4],[0,.6,-3.4],[0,2.3,-4]],C.green)])},
+  // swarmer: needle body inside a spinning three-blade rotor, always in threes
+  wasp:{r:2.5,hp:1,pts:600,col:C.pink,jets:[[0,0,-2.6]],muz:[[0,0,3]],rotor:1,m:ship([
+    hull([[3.2,.1,.1,-.1],[.6,.75,.75,-.75],[-1.2,.6,.6,-.6],[-2.6,.25,.25,-.25]],C.pink),
+    ...[0,1,2].map(i=>{const q=(x,y,z)=>{const a=i*2.0944;return[x*Math.cos(a)-y*Math.sin(a),x*Math.sin(a)+y*Math.cos(a),z]};
+      return plate([q(-.35,.6,.3),q(.35,.6,-.9),q(.9,3.1,-1.7),q(.1,3.6,.9)],C.pink)})])},
+  // gunship: armoured block with two pincer pods; takes four hits
+  hammer:{r:4.8,hp:4,pts:2500,col:C.amber,jets:[[-4.4,0,-3.6],[4.4,0,-3.6],[0,0,-3.2]],muz:[[-4.4,0,4.6],[4.4,0,4.6]],m:ship([
+    hull([[2.6,1.1,.5,-.7],[1,2,1.3,-1.2],[-1.8,2.2,1.5,-1.3],[-3.2,1.2,.9,-.8]],C.amber),
+    hull([[2.75,.55,.2,-.35],[2.4,.7,.35,-.5]],C.red),
+    hull([[3,.7,.7,-.7],[.5,1.15,1.1,-1.1],[-2.4,1.1,1,-1],[-3.6,.6,.6,-.6]],C.amber,4.4),
+    hull([[3,.7,.7,-.7],[.5,1.15,1.1,-1.1],[-2.4,1.1,1,-1],[-3.6,.6,.6,-.6]],C.amber,-4.4),
+    ...both([[1.9,.5,.4],[1.9,.5,-1.8],[3.4,.4,-1.8],[3.4,.4,.4]],C.amber),
+    ...both([[5.2,.5,2],[5.4,-.5,2],[4.5,0,5.4]],C.red),...both([[3.6,.5,2],[3.4,-.5,2],[4.2,0,5.4]],C.red),
+    ...both([[4.4,1.1,-.4],[4.4,1,-2.6],[5.4,2.9,-3.4]],C.amber)])}
+};
+function drawShip(k){const T=SHIPS[k.type],m=T.m,Z=TUNE.space.scale,v=place(m,k,k.R,Z),hot=k.flash>0;
+  const vis=m.f.map(f=>{if(f.two)return 1;const a=v[f.i[0]],n=cross(a,v[f.i[1]],v[f.i[2]]);return n[0]*(a[0]-S.x)+n[1]*(a[1]-S.y)+n[2]*a[2]<0});
+  for(const[a,b,c,fs]of m.e)if(fs.some(i=>vis[i]))seg(...v[a],...v[b],hot?C.white:c,1,.8);
+  for(const j of T.jets){const l=1.6+Math.random()*1.8,p=mv(k.R,j.map(a=>a*Z)),q=mv(k.R,[j[0]*Z,j[1]*Z,(j[2]-l)*Z]);seg(k.x+p[0],k.y+p[1],k.z+p[2],k.x+q[0],k.y+q[1],k.z+q[2],C.blue,1.3,2.2)}
+  if(k.gun<.35&&k.gun>0)for(const g of T.muz){const p=mv(k.R,g.map(a=>a*Z)),u=(.35-k.gun)*2.4,x=k.x+p[0],y=k.y+p[1],z=k.z+p[2];seg(x-u,y,z,x+u,y,z,C.red,1,1.6);seg(x,y-u,z,x,y+u,z,C.red,1,1.6)} // guns glow before they fire
+}
+
+/* ---------- 5 SOUND ---------- */
+let ac,master,noise,muted=false;
+function audio(){ if(!ac){const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;ac=new AC();master=ac.createGain();master.gain.value=muted?0:.5;
+    const cp=ac.createDynamicsCompressor();master.connect(cp);cp.connect(ac.destination);
+    noise=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);const d=noise.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
+  if(ac.state!='running')ac.resume().catch(()=>{})}
+function tone(type,f0,f1,t,v,at=0){if(!ac||muted)return;const o=ac.createOscillator(),g=ac.createGain(),s=ac.currentTime+at;o.type=type;
+  o.frequency.setValueAtTime(f0,s);o.frequency.exponentialRampToValueAtTime(Math.max(f1,1),s+t);g.gain.setValueAtTime(v,s);g.gain.exponentialRampToValueAtTime(.0008,s+t);
+  o.connect(g);g.connect(master);o.start(s);o.stop(s+t+.02)}
+function hiss(f0,f1,t,v){if(!ac||muted)return;const o=ac.createBufferSource(),q=ac.createBiquadFilter(),g=ac.createGain(),s=ac.currentTime;o.buffer=noise;o.loop=true;q.type='lowpass';
+  q.frequency.setValueAtTime(f0,s);q.frequency.exponentialRampToValueAtTime(f1,s+t);g.gain.setValueAtTime(v,s);g.gain.exponentialRampToValueAtTime(.0008,s+t);
+  o.connect(q);q.connect(g);g.connect(master);o.start(s);o.stop(s+t)}
+const sfx={zap(){tone('square',1500,180,.11,.09)},pop(){hiss(5000,200,.35,.5);tone('sawtooth',300,40,.3,.2)},tick(){tone('triangle',900,1700,.07,.22)},
+  hurt(){hiss(1500,60,.6,.9);tone('square',160,35,.5,.35)},big(){hiss(6000,40,2.6,1);tone('sawtooth',120,20,2.2,.5);tone('sine',70,22,2.6,.8)},
+  up(){[392,494,587,784].forEach((f,i)=>tone('triangle',f,f,.22,.25,i*.09))},warn(){tone('square',520,520,.12,.14);tone('square',390,390,.16,.14,.14)}};
+let mStep=0,mNext=0; // small sequencer: original bass line, tighter in the trench
+const RIFF={space:[40,0,40,47,0,40,45,43],flats:[38,38,0,45,38,0,41,43],trench:[36,36,48,36,39,36,48,43]};
+function music(){const r=RIFF[S.phase];if(!ac||muted||!r||S.paused)return;const now=ac.currentTime;if(mNext<now-.3)mNext=now+.05;
+  while(mNext<now+.12){const m=r[mStep%8],at=mNext-now,f=440*2**((m-69)/12);if(m)tone('sawtooth',f,f*.99,.17,.13,at);
+    if(mStep%16==8)tone('triangle',f*4,f*4,.5,.05,at);mStep++;mNext+=S.phase=='trench'?.155:.19}}
+
+/* ---------- 6 GAME ---------- */
+let neutral=null; // flight-stick rest position, taken when you start, or when you squeeze the grip
+let hi=0;try{hi=+localStorage.getItem('trenchrunner.hi')||0}catch{}
+const S={phase:'title',t:0,time:0,wave:1,score:0,shields:6,x:0,y:0,aimX:0,aimY:0,stX:0,stY:0,mode:0,vrMode:0,inv:0,speed:0,dist:0,kills:0,msg:'',sub:'',msgT:0,paused:false,fire:false,cool:0,shake:0,len:0,vr:false};
+let kites=[],burrs=[],towers=[],gates=[],guns=[],debris=[],beams=[],core=null,next=0,nextGun=0,spin=0;
+const stars=Array.from({length:150},()=>({x:rnd(-300,300),y:rnd(-200,200),z:rnd(-600,0)}));
+function say(m,s='',t=2.4){S.msg=m;S.sub=s;S.msgT=t}
+function phase(p){S.phase=p;S.t=0;kites=[];burrs=[];towers=[];gates=[];guns=[];next=nextGun=0;S.dist=0;
+  if(p=='space'){S.kills=0;S.speed=30;core=null;say('WAVE '+S.wave,'SHOOT DOWN THE RAIDERS')}
+  if(p=='flats'){S.speed=TUNE.flats.speed+TUNE.flats.speedPerWave*(S.wave-1);say('THE FLATS','DODGE THE TOWERS')}
+  if(p=='trench'){S.speed=TUNE.trench.speed+TUNE.trench.speedPerWave*(S.wave-1);S.len=Math.min(TUNE.trench.len+TUNE.trench.lenPerWave*(S.wave-1),1900);
+    core={latch:[1,1,1,1],hp:3,open:0};next=130;say('THE TRENCH','FLY THROUGH THE GAPS')}
+  if(p=='boom'){sfx.big();S.shields=Math.min(TUNE.shields,S.shields+1);add(25000);say('THE HARROW IS BROKEN','SHIELD RESTORED',4);
+    const v=place(HARROW,{x:0,y:0,z:-260},rot(0,.4,.3),1);for(const[a,b]of HARROW.e)shard(v[a],v[b],C.amber,rnd(20,70),rnd(2.5,4.5),[0,0,-260])}
+  if(p=='over'){if(S.score>hi){hi=S.score;try{localStorage.setItem('trenchrunner.hi',hi)}catch{}}say('GAME OVER','',1e9)}}
+function start(){S.wave=1;S.score=0;S.shields=TUNE.shields;S.inv=0;S.x=S.y=S.aimX=S.aimY=S.stX=S.stY=S.vx=S.vy=0;neutral=null;S.paused=false;debris=[];sfx.up();phase('space')}
+function tap(){audio();if(S.paused){pause(false);return true}if(S.phase=='title'||S.phase=='over'&&S.t>1.2){start();return true}return false}
+function pause(v){if(v&&!RIFF[S.phase])return;S.paused=v;$('pause').textContent=v?'Resume':'Pause'}
+const add=v=>{S.score+=v};
+function shard(a,b,c,sp,life,o){const m=[(a[0]+b[0])/2-o[0],(a[1]+b[1])/2-o[1],(a[2]+b[2])/2-o[2]],l=Math.hypot(...m)||1;
+  debris.push({a:a.slice(),b:b.slice(),v:[m[0]/l*sp+rnd(-4,4),m[1]/l*sp+rnd(-4,4),m[2]/l*sp+rnd(-4,4)],c,life,max:life})}
+function burst(m,p,R,s,c,sp=14){const v=place(m,p,R,s);for(const[a,b]of m.e)shard(v[a],v[b],c,sp,rnd(.5,1.1),[p.x,p.y,p.z])}
+function hurt(why){if(S.inv>0||!RIFF[S.phase])return;S.shields--;S.inv=1.5;S.shake=1;sfx.hurt();buzz(1,200);
+  if(S.shields<=0)phase('over');else say(why,S.shields==1?'LAST SHIELD!':'',1.1)}
+function shoot(from,z0){const max=2+S.wave;if(burrs.length>=max||S.phase=='over')return;
+  const sp=TUNE.burrSpeed+TUNE.burrPerWave*(S.wave-1)+(S.phase=='space'?0:S.speed*.55),d=[S.x-from.x,S.y-from.y,-from.z],l=Math.hypot(...d);
+  burrs.push({x:from.x,y:from.y,z:from.z,v:d.map(q=>q/l*sp),r:0});tone('sine',300,700,.2,.08)}
+
+// everything you can shoot this frame: position, radius, what happens
+function targets(){const T=[];
+  for(const k of kites)if(!k.dead&&k.z>-TUNE.space.range){const D=SHIPS[k.type];T.push({o:k,x:k.x,y:k.y,z:k.z,r:D.r*TUNE.space.scale,hit(){if(--k.hp>0){k.flash=.1;add(100);sfx.tick();return}k.dead=1;add(D.pts);S.kills++;burst(D.m,k,k.R,TUNE.space.scale,D.col,k.type=='hammer'?20:14);sfx.pop()}})}
+  for(const b of burrs)if(!b.dead)T.push({o:b,x:b.x,y:b.y,z:b.z,r:1.3,hit(){b.dead=1;add(50);burst(BURR,b,rot(0,0,0),1,C.red,9);sfx.tick()}});
+  for(const t of towers)if(t.cap)T.push({o:t,x:t.x,y:t.top+1,z:t.z,r:1.9,hit(){t.cap=0;add(200);burst(GUN,{x:t.x,y:t.top+1,z:t.z},rot(0,0,0),1.2,C.amber);sfx.pop()}});
+  for(const g of guns)if(!g.dead)T.push({o:g,x:g.x,y:g.y,z:g.z,r:1.6,hit(){g.dead=1;add(150);burst(GUN,g,g.R,1.1,C.pink);sfx.pop()}});
+  if(S.phase=='trench'&&core){const z=S.dist-S.len;if(z>-235){
+    core.latch.forEach((l,i)=>{if(l)T.push({o:'l'+i,x:LX[i],y:LY[i],z,r:1.4,hit(){core.latch[i]=0;add(500);burst(GUN,{x:LX[i],y:LY[i],z},rot(0,0,0),1.2,C.amber);sfx.pop();
+      if(!core.latch.some(Boolean)){say('HEART OPEN','SHOOT IT!',2);sfx.up()}}})});
+    if(!core.latch.some(Boolean))T.push({o:'core',x:0,y:0,z,r:2,hit(){sfx.tick();add(500);if(--core.hp<=0)phase('boom')}})}}
+  return T}
+const LX=[-4.6,4.6,-4.6,4.6],LY=[3.4,3.4,-3.4,-3.4];
+function fire(o,d,muzzles){ // instant-hit shot with a little aim help; lasers drawn from the muzzles
+  let best=null,bs=0;
+  for(const t of targets()){if(t.z>-2)continue;const v=[t.x-o[0],t.y-o[1],t.z-o[2]],l=Math.hypot(...v);if(l>240)continue;
+    const a=Math.acos(clamp((v[0]*d[0]+v[1]*d[1]+v[2]*d[2])/l,-1,1)),s=a-(t.r/l+TUNE.assist);if(s<bs){bs=s;best=t}}
+  const e=best?[best.x,best.y,best.z]:[o[0]+d[0]*150,o[1]+d[1]*150,o[2]+d[2]*150];
+  for(const m of muzzles)beams.push({a:m,b:e,t:.09});sfx.zap();if(best)best.hit();return!!best}
+
+function update(dt){
+  S.time+=dt;spin+=dt;S.msgT-=dt;S.shake=Math.max(0,S.shake-dt*2.5);
+  if(S.paused)return;
+  S.t+=dt;S.inv-=dt;const ph=S.phase,W=S.wave;
+  for(const b of beams)b.t-=dt;beams=beams.filter(b=>b.t>0);
+  for(const d of debris){d.life-=dt;for(let i=0;i<3;i++){d.a[i]+=d.v[i]*dt;d.b[i]+=d.v[i]*dt}}debris=debris.filter(d=>d.life>0);
+  steer(dt);
+  const mvz=S.speed*dt;
+  if(ph!='flats'&&ph!='trench')for(const s of stars){s.z+=mvz*(ph=='boom'?.4:1.2);if(s.z>5){s.z=-600;s.x=rnd(-300,300);s.y=rnd(-200,200)}}
+  if(ph=='space'){
+    const quota=TUNE.space.kills+TUNE.space.killsPerWave*(W-1);next-=dt;
+    if(S.t>2&&next<=0&&S.kills<quota&&kites.length<TUNE.space.maxKites+(W>>1)){next=rnd(.5,1.2);
+      const c=S.squad=(S.squad||0)+1,type=c%5==0?'hammer':c%3==2?'wasp':'talon',big=type=='hammer',m=type=='wasp'?3:1;
+      const path={x0:rnd(-70,70),y0:rnd(-30,40),ax:big?rnd(5,9):rnd(9,19),ay:big?rnd(2,4):rnd(4,8),f:big?.6:type=='wasp'?rnd(1.5,1.9):rnd(.9,1.4),p:rnd(0,6),zn:-rnd(big?46:34,big?56:54),stay:big?9:rnd(5,8)};
+      for(let i=0;i<m;i++)kites.push({...path,type,hp:SHIPS[type].hp,flash:0,t:-i*.42,gun:rnd(1.8,3)+i*.7,x:0,y:0,z:-230,R:rot(0,0,0)})}
+    if(S.kills>=quota&&S.t>4){add(2000);phase('flats');return}
+  }
+  for(const k of kites){k.t+=dt;k.flash-=dt;if(k.t<=0)continue;const u=clamp(k.t/2.4,0,1),e=u*u*(3-2*u),out=Math.max(0,k.t-2.4-k.stay),px=k.x;
+    const wx=Math.sin(k.t*k.f+k.p)*k.ax,wy=Math.sin(k.t*k.f*1.3+k.p*2)*k.ay;
+    k.x=k.x0*(1-e)+wx*e+Math.sign(wx)*out*out*9;k.y=k.y0*(1-e)+wy*e+out*out*4;k.z=-230+(230+k.zn)*e+out*34;
+    const vx=(k.x-px)/dt;k.bank=(k.bank||0)+(clamp(-vx*.04,-1.1,1.1)-(k.bank||0))*Math.min(1,dt*6); // nose on you, rolling into turns
+    k.R=rot(Math.atan2(S.x-k.x,Math.max(8,-k.z))+clamp(vx*.02,-.6,.6),Math.asin(clamp((k.y-S.y)/Math.hypot(k.z,20),-.8,.8)),SHIPS[k.type].rotor?k.t*5:k.bank);
+    k.gun-=dt;if(k.gun<0&&!out){k.gun=rnd(1.8,3.4)/(1+W*.12)*(k.type=='wasp'?1.7:1);for(const g of k.type=='hammer'?SHIPS.hammer.muz:[SHIPS[k.type].muz[0]]){const p=mv(k.R,g.map(a=>a*TUNE.space.scale));shoot({x:k.x+p[0],y:k.y+p[1],z:k.z+p[2]})}}if(k.z>4)k.dead=1}
+  kites=kites.filter(k=>!k.dead);
+  if(ph=='flats'){S.dist+=mvz;
+    if(S.dist>next&&S.t<TUNE.flats.time-3.5){next=S.dist+Math.max(20,34-W*2);const at=Math.random()<.45?S.x+rnd(-3,3):S.x+rnd(-32,32);
+      towers.push({x:clamp(at,-26,26),z:-260,top:rnd(3,9),cap:1,h:1.5})}
+    if(S.dist>nextGun&&S.t<TUNE.flats.time-4){nextGun=S.dist+rnd(60,110);guns.push({x:S.x+rnd(-20,20),y:-5,z:-260,t:rnd(1.6,2.8),R:rot(0,-.4,0)})}
+    for(const t of towers){const z=t.z;t.z+=mvz;if(z<0&&t.z>=0&&Math.abs(t.x-S.x)<t.h+.7&&S.y<t.top+2)hurt('TOWER STRIKE')}
+    if(S.t>TUNE.flats.time){add(3000);phase('trench');return}}
+  if(ph=='trench'){const left=S.len-S.dist;
+    if(left<240)S.speed+=(TUNE.trench.coreSpeed+W-S.speed)*Math.min(1,dt*2.5);
+    S.dist+=mvz;const gap=Math.max(52,TUNE.trench.gap+TUNE.trench.gapPerWave*(W-1));
+    if(S.dist>next-0&&left>400){next=S.dist+gap;gates.push(gate())}
+    if(S.dist>nextGun&&left>330){nextGun=S.dist+rnd(55,100)/(1+W*.1);const s=Math.random()<.5?-1:1;guns.push({x:s*7.6,y:rnd(-4,4.5),z:-260,t:rnd(1.4,3),R:rot(-s*1.1,0,0)})}
+    for(const g of gates){const z=g.z;g.z+=mvz;if(z<0&&g.z>=0&&S.x+.6>g.x0&&S.x-.6<g.x1&&S.y+.45>g.y0&&S.y-.45<g.y1)hurt('HIT A BEAM')}
+    if(left<235&&!core.seen){core.seen=1;say('BREAK 4 LATCHES','THEN SHOOT THE HEART',2.6);sfx.warn()}
+    const open=!core.latch.some(Boolean);core.open+=((open?1:0)-core.open)*Math.min(1,dt*6);
+    if(left<5){hurt('MISSED IT');if(S.phase!='trench')return;const c=core;S.dist=0;S.len=520;S.speed=TUNE.trench.speed;gates=[];guns=[];burrs=[];next=60;nextGun=30;core=c;c.seen=0;say('MISSED IT','COMING AROUND AGAIN',2.2)}}
+  for(const g of guns){g.z+=mvz;g.t-=dt;if(g.t<0&&g.z<-50){g.t=rnd(1.5,3);shoot(g)}if(g.z>2)g.dead=1}
+  guns=guns.filter(g=>!g.dead);towers=towers.filter(t=>t.z<4);gates=gates.filter(g=>g.z<4);
+  for(const b of burrs){b.r+=dt*6;b.x+=b.v[0]*dt;b.y+=b.v[1]*dt;b.z+=b.v[2]*dt;
+    if(b.z>-.6&&!b.dead){b.dead=1;if(Math.hypot(b.x-S.x,b.y-S.y)<1.7)hurt('SHIELD HIT')}}
+  burrs=burrs.filter(b=>!b.dead);
+  if(ph=='boom'&&S.t>4.6){S.wave++;phase('space')}
+  music();
+}
+function gate(){ // solid blocks in the trench: x -8..8, y -6..7
+  const k=['low','high','left','right','low','high'].concat(S.wave>1?['mid','post']:[]),t=k[Math.random()*k.length|0],b={z:-260,x0:-8,x1:8,y0:-6,y1:7};
+  if(t=='low')b.y1=rnd(-1.2,.4);if(t=='high')b.y0=rnd(-.4,1);if(t=='left')b.x1=rnd(-1,1.4);if(t=='right')b.x0=rnd(-1.4,1);
+  if(t=='mid'){b.y0=-1.5;b.y1=1.5}if(t=='post'){b.x0=-2;b.x1=2}return b}
+
+// where the ship is being told to go, -1..1. Linked: same as the crosshair. Split: its own control.
+const helm=()=>S.stick?[clamp((S.vx||0)/TUNE.vrSteer,-1,1),clamp((S.vy||0)/TUNE.vrSteer,-1,1)]:S.mode?[S.stX,S.stY]:[S.aimX,S.aimY];
+function steer(dt){
+  const T=TUNE,p=S.phase;let rx=T.space.rx,lo=-T.space.ry,hiY=T.space.ry,v=16;
+  if(p=='flats'){rx=T.flats.rx;lo=T.flats.yLo;hiY=T.flats.yHi;v=30}
+  if(p=='trench'){rx=T.trench.rx;lo=-T.trench.ry;hiY=T.trench.ry;v=19}
+  if(S.stick){S.vx=(S.vx||0)+(S.stick[0]*T.vrSteer*(p=='flats'?1.4:1)-(S.vx||0))*Math.min(1,dt*7);S.vy=(S.vy||0)+(-S.stick[1]*T.vrSteer*.8-(S.vy||0))*Math.min(1,dt*7);
+    S.x=clamp(S.x+S.vx*dt,-rx,rx);S.y=clamp(S.y+S.vy*dt,lo,hiY);return}
+  const[ux,uy]=helm(),tx=ux*rx,ty=(lo+hiY)/2+uy*(hiY-lo)/2,k=Math.min(1,dt*6);
+  S.x+=clamp((tx-S.x)*k,-v*dt,v*dt);S.y+=clamp((ty-S.y)*k,-v*dt,v*dt)}
+
+/* ---------- 7 DRAW ---------- */
+let W=1,H=1,tv=1,th=1,P=new Float32Array(16),camR=rot(0,0,0),hudFrom=0;
+function size(){const r=cv.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);W=Math.max(1,r.width);H=Math.max(1,r.height);
+  if(!xr){cv.width=W*d;cv.height=H*d}
+  th=Math.max(Math.tan(.55),Math.tan(.6)*W/H);tv=th*H/W;const N=.1,Z=5000;P.fill(0);P[0]=1/th;P[5]=1/tv;P[10]=(Z+N)/(N-Z);P[11]=-1;P[14]=2*Z*N/(N-Z)}
+const box=(x0,y0,x1,y1,z,c,k,w)=>{seg(x0,y0,z,x1,y0,z,c,k,w);seg(x1,y0,z,x1,y1,z,c,k,w);seg(x1,y1,z,x0,y1,z,c,k,w);seg(x0,y1,z,x0,y0,z,c,k,w)};
+function world(){
+  const ph=S.phase;
+  if(ph=='flats'||ph=='trench'){
+    if(ph=='flats'){const g=10,x0=Math.floor(S.x/g)*g;for(let i=-13;i<=13;i++)seg(x0+i*g,-6,6,x0+i*g,-6,-260,C.blue,.55);
+      for(let z=(S.dist%g);z>-260;z-=g)seg(x0-130,-6,z,x0+140,-6,z,C.blue,.32);
+      for(const t of towers){const near=t.z>-70?1:.75,h=t.h,zz=[t.z+h,t.z-h],b=h*1.7;
+        for(const[dx,dz]of[[-1,-1],[1,-1],[1,1],[-1,1]])seg(t.x+dx*b,-6,t.z+dz*b,t.x+dx*h,t.top,t.z+dz*h,C.cyan,near);
+        for(const y of[-6,(t.top-6)/2,t.top]){const q=y==t.top?h:y==-6?b:(b+h)/2;seg(t.x-q,y,t.z+q,t.x+q,y,t.z+q,C.cyan,near);seg(t.x-q,y,t.z-q,t.x+q,y,t.z-q,C.cyan,near*.6);
+          seg(t.x-q,y,t.z-q,t.x-q,y,t.z+q,C.cyan,near*.6);seg(t.x+q,y,t.z-q,t.x+q,y,t.z+q,C.cyan,near*.6)}
+        if(t.cap)model(GUN,{x:t.x,y:t.top+1,z:t.z},rot(spin*2,0,0),1.2,C.amber)}}
+    else{const end=Math.max(-260,S.dist-S.len),g=12;
+      for(const x of[-8,8]){seg(x,-6,4,x,-6,end,C.cyan,.8);seg(x,7,4,x,7,end,C.cyan,.9);seg(x,.5,4,x,.5,end,C.blue,.55);seg(x*4,7,4,x*4,7,end,C.blue,.35)}
+      for(const x of[-2.7,2.7])seg(x,-6,4,x,-6,end,C.blue,.45);
+      let i=Math.floor(S.dist/g);for(let z=S.dist%g;z>end;z-=g,i--){const k=((i%4)+4)%4==0?.95:.4;
+        // rows are counted so the bright ribs travel with the wall
+        seg(-8,-6,z,8,-6,z,C.blue,k*.8);for(const x of[-8,8]){seg(x,-6,z,x,7,z,C.blue,k);seg(x,7,z,x*4,7,z,C.blue,k*.45);
+          if(((i*7+(x>0?3:0))%5+5)%5==1)for(const[a,b]of[[2,5],[-4,-1]]){seg(x,a,z-3,x,b,z-3,C.dim,2.4);seg(x,b,z-3,x,b,z-9,C.dim,2.4);seg(x,b,z-9,x,a,z-9,C.dim,2.4);seg(x,a,z-9,x,a,z-3,C.dim,2.4)}}}
+      for(const q of gates){const c=q.z>-75?C.red:C.amber,k=1;box(q.x0,q.y0,q.x1,q.y1,q.z,c,k,1.2);box(q.x0,q.y0,q.x1,q.y1,q.z-4,c,.45);
+        for(const x of[q.x0,q.x1])for(const y of[q.y0,q.y1])seg(x,y,q.z,x,y,q.z-4,c,.5);
+        const w=q.x1-q.x0,h=q.y1-q.y0; // hatching marks the solid part
+        for(let s=2;s<w+h;s+=2.6){const ax=q.x0+Math.min(s,w),ay=q.y0+Math.max(0,s-w),bx=q.x0+Math.max(0,s-h),by=q.y0+Math.min(s,h);seg(ax,ay,q.z,bx,by,q.z,c,.42,.8)}}
+      const z=S.dist-S.len;if(core&&z>-260){box(-8,-6,8,7,z,C.cyan,1);const o=core.open,ring=(r,s,c,k,a=0)=>{for(let j=0;j<s;j++){const p=a+j/s*6.283,q=a+(j+1)/s*6.283;seg(Math.cos(p)*r,Math.sin(p)*r,z,Math.cos(q)*r,Math.sin(q)*r,z,c,k)}};
+        ring(3.1,16,C.cyan,1);for(let j=0;j<8;j++){const a=j/8*6.283+o*.9,r=2.9*o;seg(Math.cos(a)*3.1,Math.sin(a)*3.1,z,Math.cos(a+.8)*r,Math.sin(a+.8)*r,z,C.cyan,.8)}
+        if(o>.3){const u=1.2+Math.sin(S.time*14)*.3;ring(u,6,C.pink,1.2,spin*3);ring(u*.55,6,C.white,1,-spin*4)}
+        LX.forEach((x,j)=>{if(core.latch[j]){model(GUN,{x,y:LY[j],z},rot(0,0,spin),1.1,C.amber,1.1);seg(x*.85,LY[j]*.8,z,x*.5,LY[j]*.6,z,C.amber,.8)}else box(x-.6,LY[j]-.6,x+.6,LY[j]+.6,z,C.dim,1)})}}
+  }else{
+    for(const s of stars){const l=ph=='boom'?.5:1.6;seg(s.x,s.y,s.z,s.x,s.y,s.z-l,C.white,.35+.4*(1+s.z/600),.55)}
+    if(ph!='boom'){const u=ph=='space'?clamp(S.t/45,0,1):.35;model(HARROW,{x:ph=='title'||ph=='over'?0:55-55*u,y:ph=='title'||ph=='over'?-52:35-30*u,z:-620+(ph=='title'||ph=='over'?170:330*u)},rot(spin*.25,.35,.28),1,C.amber,ph=='space'?.16:.34,.7)}
+    else for(let i=0;i<3;i++){const r=(S.t-.15*i)*75,k=1-S.t/3.2;if(r>0&&k>0)for(let j=0;j<40;j++){const a=j/40*6.283,b=(j+1)/40*6.283;seg(Math.cos(a)*r,Math.sin(a)*r*.35,-260,Math.cos(b)*r,Math.sin(b)*r*.35,-260,i%2?C.pink:C.amber,k)}}
+  }
+  for(const k of kites)if(k.t>0)drawShip(k);
+  for(const g of guns)model(GUN,g,g.R,1.1,C.pink,1);
+  for(const b of burrs){model(BURR,b,rot(0,0,b.r),1.1,C.red,1.2);model(BURR,b,rot(0,0,-b.r),.5,C.amber,1.2)}
+  for(const d of debris)seg(...d.a,...d.b,d.c,d.life/d.max);
+  for(const b of beams)seg(...b.a,...b.b,C.red,1.3,1.3);
+}
+const title=()=>S.phase=='title';
+function lines(){ // big words, shared by the flat and VR displays
+  if(S.paused)return['PAUSED','TAP TO RESUME'];
+  if(S.phase=='over')return['GAME OVER',S.t>1.2?'TAP TO FLY AGAIN':''];
+  return S.msgT>0&&!title()?[S.msg,S.sub]:null}
+function shieldRow(x,y,z,s,step){for(let i=0;i<TUNE.shields;i++){const on=i<S.shields,c=on?(S.shields<3?C.red:C.green):C.dim,a=x+i*step;
+  seg(a,y+s,z,a+s,y+s,z,c,1);seg(a+s,y+s,z,a+s/2,y,z,c,1);seg(a+s/2,y,z,a,y+s,z,c,1)}}
+function hudFlat(){
+  const px=v=>v/(H/2)*tv,z=-1,fit=(s,m)=>Math.min(px(m),2*th*.9/(s.length*6)),top=tv-px(14);
+  text(String(S.score),-th+px(14),top-px(16),z,px(2.6),C.white,1,0,.7);
+  if(hi&&W>340)text('HI '+Math.max(hi,S.score),0,top-px(12),z,px(1.6),C.cyan,.7,.5,.6);
+  shieldRow(th-px(14)-px(19)*TUNE.shields+px(5),top-px(14),z,px(14),px(19));
+  if(title()){const wide=W>H*1.1,a=wide?['TRENCH RUNNER']:['TRENCH','RUNNER'],s=fit(a[0],14);
+    a.forEach((l,i)=>text(l,0,tv*.42-i*s*8,z,s,C.amber,1,.5,1.3));
+    const m=['THE HARROW EATS PLANETS.','FLY IN. BREAK ITS HEART.'],q=fit(m[0],2.6);m.forEach((l,i)=>text(l,0,-tv*.52-i*q*9,z,q,C.cyan,1,.5,.7));
+    if(S.time%1.1<.75)text('TAP TO FLY',0,-tv*.83,z,px(3.4),C.white,1,.5,.9)}
+  const L=lines();if(L){const k=S.phase=='over'||S.paused?1:clamp(S.msgT*2,0,1),s=fit(L[0],5.5);text(L[0],0,tv*.46,z,s,C.amber,k,.5,1.1);
+    if(L[1]){const q=fit(L[1],3);text(L[1],0,tv*.46-q*11,z,q,C.cyan,k,.5,.8)}}
+  if(S.phase=='trench'){const w=th*.5,u=clamp(S.dist/S.len,0,1);seg(-w,top-px(26),z,w,top-px(26),z,C.dim,1.6);seg(-w,top-px(26),z,-w+2*w*u,top-px(26),z,C.amber,1)}
+  if(RIFF[S.phase]){ // crosshair and gun barrels
+    const x=S.aimX*.86*th,y=S.aimY*.82*tv,r=px(13),i=px(5),c=S.fire?C.amber:C.white;
+    seg(x-r,y,z,x-i,y,z,c);seg(x+i,y,z,x+r,y,z,c);seg(x,y-r,z,x,y-i,z,c);seg(x,y+i,z,x,y+r,z,c);
+    if(S.mode){const q=px(7),e=mvT(camR,[0,0,-1]),fx=e[0]/-e[2],fy=e[1]/-e[2]; // round marker: where the ship is heading
+      for(let j=0;j<10;j++){const p=j/10*6.283,o=(j+1)/10*6.283;seg(fx+Math.cos(p)*q,fy+Math.sin(p)*q,z,fx+Math.cos(o)*q,fy+Math.sin(o)*q,z,C.cyan,.9)}
+      for(const s of[-1,1])seg(fx+s*q,fy,z,fx+s*q*2.2,fy,z,C.cyan,.9)}
+    for(const s of[-1,1]){const a=s*th*.98,b=s*th*.8;seg(a,-tv,z,b,-tv*.86,z,C.cyan,.8);seg(s*th*.62,-tv,z,b,-tv*.86,z,C.cyan,.8)}}
+  if(S.inv>.9)box(-th*.985,-tv*.985,th*.985,tv*.985,z,C.red,(S.inv-.9)*1.6,2.4);
+}
+function hudVR(){ // everything sits still around the seat: a fixed cockpit keeps stomachs happy
+  const X=S.x,Y=S.y,c=S.inv>.6?C.red:C.cyan,k=.55,s=(a,b,d,e,f,g)=>seg(X+a,Y+b,d,X+e,Y+f,g,c,k);
+  for(const q of[-1,1]){s(q*.75,-.55,-.7,q*.55,-.5,-1.3);s(q*.55,-.5,-1.3,q*.22,-.62,-3);s(q*.75,-.55,-.7,q*1.05,.15,-.75);s(q*1.05,.15,-.75,q*.7,1.05,-.9);s(q*.55,-.5,-1.3,q*.55,-.85,-1.1)}
+  s(-.55,-.5,-1.3,.55,-.5,-1.3);s(-.55,-.85,-1.1,.55,-.85,-1.1);s(-.22,-.62,-3,.22,-.62,-3);s(-.7,1.05,-.9,.7,1.05,-.9);
+  text(String(S.score),X-.48,Y-.62,-1.18,.0125,C.white,1,0,.7);text('WAVE '+S.wave,X+.48,Y-.62,-1.18,.009,C.amber,1,1,.6);
+  shieldRow(X-.2,Y-.78,-1.13,.05,.07);
+  if(title()){text('TRENCH RUNNER',X,Y+3.4,-16,.17,C.amber,1,.5,1.2);text('PULL A TRIGGER TO FLY',X,Y+1.9,-16,.075,C.white);
+    }
+  if(title()||S.paused){text(VRN[S.vrMode],X,Y+1.1,-16,.055,C.cyan);text('B OR Y CHANGES STEERING',X,Y+.45,-16,.045,C.dim,2.2)}
+  const L=lines();if(L){const a=S.phase=='over'||S.paused?1:clamp(S.msgT*2,0,1);text(L[0],X,Y+3.6,-16,.13,C.amber,a);if(L[1])text(L[1].replace('TAP','PULL TRIGGER'),X,Y+2.5,-16,.075,C.cyan,a)}
+  for(const h of hands){const{o,d}=h;if(h.pilot){ // the steering hand holds a stick instead of a gun
+      const u=h.up,f=v=>[o[0]+u[0]*v,o[1]+u[1]*v,o[2]+u[2]*v];seg(...f(-.08),...f(.1),C.cyan,1,2);seg(...f(.1),...f(.13),C.amber,1,2.4);continue}
+    const e=v=>[o[0]+d[0]*v,o[1]+d[1]*v,o[2]+d[2]*v],a=e(.02),b=e(.2),r=e(40);seg(...a,...b,C.white,1,1.6);seg(...b,...e(3),C.red,.22,.6);
+    const u=1;seg(r[0]-u,r[1],r[2],r[0]+u,r[1],r[2],C.amber);seg(r[0],r[1]-u,r[2],r[0],r[1]+u,r[2],C.amber)}
+}
+function build(vr){n=0;world();if(vr)hudVR();hudFrom=n;if(!vr)hudFlat();upload()}
+const fog=()=>S.phase=='flats'||S.phase=='trench'?260:9000;
+
+/* ---------- 8 INPUT ---------- */
+const root=document.documentElement,pad=$('pad');
+if(navigator.maxTouchPoints>1||'ontouchstart'in window)root.classList.add('touch'); // iPadOS says it is a Mac, but has touch points
+const keys={},knobs=[];
+function mkPad(el,kx,ky,fires){let id=null,lx=0,ly=0;knobs.push([el,el.firstElementChild,kx,ky]);
+  el.addEventListener('pointerdown',e=>{e.preventDefault();if(tap()||id!==null)return;id=e.pointerId;try{el.setPointerCapture(id)}catch{}lx=e.clientX;ly=e.clientY;if(fires)S.fire=true;el.classList.add('on')});
+  el.addEventListener('pointermove',e=>{if(e.pointerId!==id)return;const r=el.getBoundingClientRect(),t=TUNE.padTravel;
+    S[kx]=clamp(S[kx]+(e.clientX-lx)*2/(r.width*t),-1,1);S[ky]=clamp(S[ky]-(e.clientY-ly)*2/(Math.min(r.height,r.width*1.3)*t*1.15),-1,1);lx=e.clientX;ly=e.clientY});
+  for(const t of['pointerup','pointercancel','lostpointercapture'])el.addEventListener(t,e=>{if(e.pointerId!==id)return;id=null;if(fires)S.fire=false;el.classList.remove('on')})}
+mkPad(pad,'aimX','aimY',true);mkPad($('pad2'),'stX','stY',false);
+// controls: 0 linked, 1 split (steer left, aim right), 2 split and swapped
+const touch=()=>root.classList.contains('touch');
+function setMode(m){S.mode=m;S.stX=S.aimX;S.stY=S.aimY;S.vx=S.vy=0;root.classList.toggle('split',m>0);root.classList.toggle('swap',m==2);
+  $('mode').textContent='Controls: '+['linked','split','split, swapped'][m];pad.lastElementChild.textContent=m?'Aim and fire':'Drag to fly. Fires while you touch.';
+  $('pad2').lastElementChild.textContent='Steer';save('mode',m);if(!touch()&&m)say('SPLIT CONTROLS','KEYS STEER. MOUSE AIMS.',2.5)}
+function save(k,v){try{localStorage.setItem('trenchrunner.'+k,v)}catch{}}
+function load(k){try{return+localStorage.getItem('trenchrunner.'+k)||0}catch{return 0}}
+$('mode').onclick=()=>{audio();setMode((S.mode+1)%(touch()?3:2));$('mode').blur()};
+addEventListener('pointerup',()=>{if(ac&&ac.state!='running')ac.resume().catch(()=>{})}); // iOS wants the finger lifted before sound
+const mouse=e=>{const r=cv.getBoundingClientRect();S.aimX=clamp(((e.clientX-r.left)/r.width*2-1)/.86,-1,1);S.aimY=clamp((1-(e.clientY-r.top)/r.height*2)/.82,-1,1)};
+cv.addEventListener('pointermove',e=>{if(e.pointerType=='mouse')mouse(e)});
+cv.addEventListener('pointerdown',e=>{if(tap()||e.pointerType!='mouse')return;mouse(e);S.fire=true});
+addEventListener('pointerup',e=>{if(e.pointerType=='mouse')S.fire=false});
+addEventListener('keydown',e=>{if(e.repeat)return;keys[e.code]=1;if(e.code=='KeyP'||e.code=='Escape')pause(!S.paused);if(e.code=='KeyM')$('snd').click();
+  if(e.code=='Space'||e.code.startsWith('Arrow')){if(e.target.tagName!='BUTTON'){e.preventDefault();if(e.code=='Space')tap()}}});
+addEventListener('keyup',e=>{keys[e.code]=0});
+document.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});document.addEventListener('gesturestart',e=>e.preventDefault());
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(S.vr)return;pause(true);S.fire=false;if(ac)ac.suspend()}else if(ac)ac.resume().catch(()=>{})});
+$('pause').onclick=()=>{audio();pause(!S.paused)};
+$('snd').onclick=()=>{audio();muted=!muted;if(master)master.gain.value=muted?0:.5;$('snd').textContent=muted?'Sound off':'Sound on'};
+function flatInput(dt){const kx=(keys.ArrowRight||keys.KeyD||0)-(keys.ArrowLeft||keys.KeyA||0),ky=(keys.ArrowUp||keys.KeyW||0)-(keys.ArrowDown||keys.KeyS||0);
+  if(S.mode&&!touch())S.stick=[kx,-ky];else{S.aimX=clamp(S.aimX+kx*dt*2.6,-1,1);S.aimY=clamp(S.aimY+ky*dt*2.6,-1,1)}S.cool-=dt;
+  if((S.fire||keys.Space)&&S.cool<=0&&!S.paused&&RIFF[S.phase]){S.cool=TUNE.fireGap;const w=v=>{const q=mv(camR,v);return[S.x+q[0],S.y+q[1],q[2]]},
+    x=S.aimX*.86*th,y=S.aimY*.82*tv,l=Math.hypot(x,y,1),d=mv(camR,[x/l,y/l,-1/l]);fire([S.x,S.y,0],d,[w([-th*.8,-tv*.86,-1]),w([th*.8,-tv*.86,-1])])}
+  for(const[el,k,x,y]of knobs)k.style.transform=`translate(${S[x]*el.clientWidth*.31}px,${-S[y]*Math.min(el.clientHeight,el.clientWidth*1.3)*.31}px)`}
+
+/* ---------- 9 LOOPS ---------- */
+// VR steering: 0 thumbstick (both hands shoot), 1 tilt the left controller like a flight stick (right hand shoots), 2 the mirror image
+const VRN=['THUMBSTICK STEERS. BOTH HANDS SHOOT.','LEFT HAND TILTS TO STEER. RIGHT SHOOTS.','RIGHT HAND TILTS TO STEER. LEFT SHOOTS.'];
+let hadB=false,xr=null,space=null,last=0,hands=[],held={},pressed={},hadBtn=false;
+function frame(t){if(xr)return;requestAnimationFrame(frame);const dt=clamp((t-last)/1000,.001,.05);last=t;step(dt)}
+function step(dt){S.stick=null;flatInput(dt);update(dt);
+  const j=S.shake*.03,cx=RIFF[S.phase]?1:0,[hx,hy]=helm();camR=rot(-hx*.1*cx+rnd(-j,j),hy*.07*cx+rnd(-j,j),-hx*.09*cx);
+  build(false);gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,cv.width,cv.height);clearGL();
+  const R=camR,p=[S.x,S.y,0],V=new Float32Array([R[0],R[1],R[2],0,R[3],R[4],R[5],0,R[6],R[7],R[8],0,
+    -(R[0]*p[0]+R[3]*p[1]),-(R[1]*p[0]+R[4]*p[1]),-(R[2]*p[0]+R[5]*p[1]),1]),w=6.2/(H/2)*tv;
+  pass(P,V,0,hudFrom,w,fog());pass(P,ID,hudFrom,n,w,9000)}
+
+function buzz(v,ms){if(xr)for(const s of xr.inputSources){const h=s.gamepad?.hapticActuators?.[0];if(h?.pulse)h.pulse(v,ms).catch?.(()=>{})}}
+function xrFrame(t,f){if(!xr)return;xr.requestAnimationFrame(xrFrame);const dt=clamp((t-last)/1000,.001,.05);last=t;
+  const pose=f.getViewerPose(space);if(!pose)return;
+  hands=[];let stick=null,btn=false,btnB=false,ax=0,ay=0,tilt=null;const pilot=[null,'left','right'][S.vrMode];
+  for(const s of xr.inputSources){if(s.targetRayMode!='tracked-pointer')continue;const q=f.getPose(s.targetRaySpace,space);if(!q)continue;const m=q.transform.matrix,id=s.handedness;
+    const h={o:[m[12]+S.x,m[13]+S.y,m[14]],d:[-m[8],-m[9],-m[10]],id,up:[m[4],m[5],m[6]],pilot:id===pilot};hands.push(h);
+    const g=s.gamepad;if(g&&g.axes.length>=4){const a=g.axes[2],b=g.axes[3];stick=stick||[0,0];if(Math.hypot(a,b)>.15)stick=[a,b];if(g.buttons[4]?.pressed)btn=true;if(g.buttons[5]?.pressed)btnB=true}
+    ax+=h.d[0]*1.8;ay+=h.d[1]*2.2;
+    const on=!!(pressed[id]||g?.buttons[0]?.pressed);held[id]=(held[id]||0)-dt;
+    if(on&&!h.was&&!held['_'+id]&&tap())held[id]=.4;held['_'+id]=on;
+    if(h.pilot){const now=[-m[1],-m[9]];if(!neutral||g?.buttons[1]?.pressed)neutral=now; // sideways lean, and nose up or down
+      tilt=now.map((v,i)=>{v=(v-neutral[i])/TUNE.vrTilt;const a=Math.abs(v);return a<.12?0:Math.sign(v)*Math.min(1,(a-.12)/.88)});continue}
+    if(on&&held[id]<=0&&!S.paused&&RIFF[S.phase]){held[id]=TUNE.fireGap*1.5;
+      if(fire(h.o,h.d,[h.o.map((v,i)=>v+h.d[i]*.2)]))g?.hapticActuators?.[0]?.pulse?.(.5,40)}}
+  if(btn&&!hadBtn)pause(!S.paused);hadBtn=btn;
+  if(btnB&&!hadB){S.vrMode=(S.vrMode+1)%3;neutral=null;save('vrMode',S.vrMode);if(!title()&&!S.paused)say('STEERING CHANGED',VRN[S.vrMode],2.5)}hadB=btnB;
+  if(tilt&&!(stick&&Math.hypot(...stick)>.15))stick=[tilt[0],-tilt[1]];
+  S.stick=stick;if(!stick&&hands.length){S.aimX=clamp(ax/hands.length,-1,1);S.aimY=clamp(ay/hands.length,-1,1)}
+  update(dt);build(true);
+  const L=xr.renderState.baseLayer;gl.bindFramebuffer(gl.FRAMEBUFFER,L.framebuffer);gl.viewport(0,0,L.framebufferWidth,L.framebufferHeight);clearGL();
+  for(const v of pose.views){const r=L.getViewport(v);gl.viewport(r.x,r.y,r.width,r.height);const M=new Float32Array(v.transform.inverse.matrix);
+    for(let i=0;i<3;i++)M[12+i]-=M[i]*S.x+M[4+i]*S.y;pass(v.projectionMatrix,M,0,n,.008,fog())}}
+async function enterVR(){audio();S.vr=true;try{
+    const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local','hand-tracking']});
+    await gl.makeXRCompatible();const L=new XRWebGLLayer(s,gl,{antialias:false,depth:false,stencil:false,alpha:false});if('fixedFoveation'in L)L.fixedFoveation=.4;
+    s.updateRenderState({baseLayer:L});space=await s.requestReferenceSpace('local');xr=s;S.vr=true;S.paused=false;pressed={};held={};
+    s.addEventListener('selectstart',e=>{pressed[e.inputSource.handedness]=1});s.addEventListener('selectend',e=>{pressed[e.inputSource.handedness]=0});
+    s.addEventListener('visibilitychange',()=>{if(s.visibilityState!='visible')pause(true)});
+    s.addEventListener('end',()=>{xr=null;hands=[];S.vr=false;S.stick=null;S.fire=false;pause(true);size();last=performance.now();requestAnimationFrame(frame)});
+    s.requestAnimationFrame(xrFrame)
+  }catch(e){S.vr=false;$('vr').textContent='VR unavailable';console.warn(e)}}
+$('vr').onclick=enterVR;
+try{navigator.xr?.isSessionSupported('immersive-vr').then(ok=>{$('vr').hidden=!ok},()=>{})}catch{}
+S.vrMode=clamp(load('vrMode'),0,2);setMode(clamp(load('mode'),0,touch()?2:1));S.msgT=0;
+new ResizeObserver(size).observe($('view'));size();
+window.TR={S,rot,get kites(){return kites},TUNE,targets,step,size,get gates(){return gates},get towers(){return towers},get burrs(){return burrs},get n(){return n},get th(){return th},get tv(){return tv},phase,update}; // for tests and tinkering
+if(!location.hash.includes('manual'))requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
