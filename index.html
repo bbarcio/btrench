@@ -65,7 +65,7 @@ button[hidden]{display:none}
 {
 'use strict';
 /* ============================================================
-   TRENCH RUNNER  v0.3  -  one file, no libraries
+   TRENCH RUNNER  v0.3.1  -  one file, no libraries
    1 TUNE     numbers to play with
    2 GL       every line on screen is one glowing quad, one draw call
    3 FONT     stroke letters
@@ -359,7 +359,9 @@ const pan=(x,z)=>clamp(Math.sin(Math.atan2(x,-z)-(S.look||0)),-1,1);
 function gate(){ // solid blocks in the trench: x -8..8, y -6..7
   const k=['low','high','left','right','low','high'].concat(S.wave>1?['mid','post']:[]),t=k[Math.random()*k.length|0],b={z:-260,x0:-8,x1:8,y0:-6,y1:7};
   if(t=='low')b.y1=rnd(-1.2,.4);if(t=='high')b.y0=rnd(-.4,1);if(t=='left')b.x1=rnd(-1,1.4);if(t=='right')b.x0=rnd(-1.4,1);
-  if(t=='mid'){b.y0=-1.5;b.y1=1.5}if(t=='post'){b.x0=-2;b.x1=2}return b}
+  if(t=='mid'){b.y0=-1.5;b.y1=1.5}if(t=='post'){b.x0=-2;b.x1=2}
+  b.way={low:[[-8,3.6],[8,3.6]],high:[[-8,-3.4],[8,-3.4]],left:[[8,0]],right:[[-8,0]],mid:[[-8,4],[8,4],[-8,-3.8],[8,-3.8]],post:[[-8,0],[8,0]]}[t]; // where the arrows go: beside the way through
+  return b}
 
 // where the ship is being told to go, -1..1. Linked: same as the crosshair. Split: its own control.
 const helm=()=>S.stick?[clamp((S.vx||0)/TUNE.vrSteer,-1,1),clamp((S.vy||0)/TUNE.vrSteer,-1,1)]:S.mode?[S.stX,S.stY]:[S.aimX,S.aimY];
@@ -391,10 +393,11 @@ function world(){
     else{const end=Math.max(-260,S.dist-S.len),g=12;
       for(const x of[-8,8]){seg(x,-6,4,x,-6,end,C.cyan,.8);seg(x,7,4,x,7,end,C.cyan,.9);seg(x,.5,4,x,.5,end,C.blue,.55);seg(x*4,7,4,x*4,7,end,C.blue,.35)}
       for(const x of[-2.7,2.7])seg(x,-6,4,x,-6,end,C.blue,.45);
-      let i=Math.floor(S.dist/g);for(let z=S.dist%g;z>end;z-=g,i--){const k=((i%4)+4)%4==0?.95:.4;
-        // rows are counted so the bright ribs travel with the wall
-        seg(-8,-6,z,8,-6,z,C.blue,k*.8);for(const x of[-8,8]){seg(x,-6,z,x,7,z,C.blue,k);seg(x,7,z,x*4,7,z,C.blue,k*.45);
-          if(((i*7+(x>0?3:0))%5+5)%5==1)for(const[a,b]of[[2,5],[-4,-1]]){seg(x,a,z-3,x,b,z-3,C.dim,2.4);seg(x,b,z-3,x,b,z-9,C.dim,2.4);seg(x,b,z-9,x,a,z-9,C.dim,2.4);seg(x,a,z-9,x,a,z-3,C.dim,2.4)}}}
+      let i=Math.floor(S.dist/g);for(let z=S.dist%g;z>end;z-=g,i++){const k=((i%4)+4)%4==0?.95:.4;
+        // every fourth rib is bright; the count belongs to the wall, so ribs stream past at flight speed
+        seg(-8,-6,z,8,-6,z,C.blue,k*.8);for(const x of[-8,8]){seg(x,-6,z,x,7,z,C.blue,k);seg(x,7,z,x*4,7,z,C.blue,k*.45);}}
+      for(const q of gates)for(const[x,y]of q.way)for(let j=0;j<4;j++){const z=q.z+8+j*9; // guide arrows on the walls lead to the gap ahead
+        if(z<3)for(const w of[0,1.3])for(const h of[-1.1,1.1])seg(x,y,z+w,x,y+h,z+w+2.2,C.green,w?.5:1.1,1.1)}
       for(const q of gates){const c=q.z>-75?C.red:C.amber,k=1;box(q.x0,q.y0,q.x1,q.y1,q.z,c,k,1.2);box(q.x0,q.y0,q.x1,q.y1,q.z-4,c,.45);
         for(const x of[q.x0,q.x1])for(const y of[q.y0,q.y1])seg(x,y,q.z,x,y,q.z-4,c,.5);
         const w=q.x1-q.x0,h=q.y1-q.y0; // hatching marks the solid part
