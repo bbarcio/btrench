@@ -65,7 +65,7 @@ button[hidden]{display:none}
 {
 'use strict';
 /* ============================================================
-   TRENCH RUNNER  v0.2  -  one file, no libraries
+   TRENCH RUNNER  v0.3  -  one file, no libraries
    1 TUNE     numbers to play with
    2 GL       every line on screen is one glowing quad, one draw call
    3 FONT     stroke letters
@@ -84,7 +84,9 @@ const TUNE={
   fireGap:.13,          // seconds between shots
   assist:.028,          // aim help, radians
   padTravel:.62,        // how much of the pad width covers the full screen
-  space:{range:80,scale:1.35, // ships can be hit once they are this close
+  space:{arc:.8,arcVR:1.35, // how far round to the side they attack from, radians (VR players can turn their heads)
+    look:.5,           // how far the view turns in the dogfight on a flat screen
+    range:80,scale:1.35, // ships can be hit once they are this close
     kills:10,killsPerWave:3,maxKites:3,rx:7,ry:4.5},
   flats:{time:24,speed:46,speedPerWave:5,rx:22,yLo:-3,yHi:5},
   trench:{len:950,lenPerWave:150,speed:50,speedPerWave:5,rx:6.2,ry:4.4,gap:84,gapPerWave:-6,coreSpeed:32},
@@ -188,7 +190,7 @@ function hull(S,c,x=0){const v=[],f=[],N=6;for(const[z,w,t,b]of S){const m=(t+b)
 const plate=(v,c)=>({v,f:[v.map((_,i)=>i)],c,two:1}),both=(v,c)=>[plate(v,c),plate(v.map(p=>[-p[0],p[1],p[2]]),c)];
 const SHIPS={
   // interceptor: dart hull with sickle wings that hook forward into blades
-  talon:{r:3.8,hp:1,pts:1000,col:C.green,jets:[[-.6,0,-3.5],[.6,0,-3.5]],muz:[[-2.7,.35,2.6],[2.7,.35,2.6]],m:ship([
+  talon:{r:3.8,hp:1,pts:1000,col:C.green,jets:[[-.6,0,-3.5],[.6,0,-3.5]],muz:[[-2.7,.35,2.6],[2.7,.35,2.6]],speed:40,m:ship([
     hull([[4.6,.22,.12,-.14],[1.6,1,.62,-.6],[-1.4,1.35,.85,-.8],[-3.5,.85,.55,-.5]],C.green),
     hull([[2.2,.16,.72,.5],[1,.5,1.25,.55],[-.7,.42,1.2,.75]],C.red),
     ...both([[1.25,.1,.9],[1.2,.1,-2.7],[4.1,1.5,-2.5],[4.4,1.5,-.9]],C.green),
@@ -196,12 +198,12 @@ const SHIPS={
     ...both([[2.6,.62,-1.6],[2.8,.62,-1.6],[2.75,.35,2.6],[2.65,.35,2.6]],C.amber),
     plate([[0,.8,-1.4],[0,.6,-3.4],[0,2.3,-4]],C.green)])},
   // swarmer: needle body inside a spinning three-blade rotor, always in threes
-  wasp:{r:2.5,hp:1,pts:600,col:C.pink,jets:[[0,0,-2.6]],muz:[[0,0,3]],rotor:1,m:ship([
+  wasp:{r:2.5,hp:1,pts:600,col:C.pink,jets:[[0,0,-2.6]],muz:[[0,0,3]],rotor:1,speed:46,m:ship([
     hull([[3.2,.1,.1,-.1],[.6,.75,.75,-.75],[-1.2,.6,.6,-.6],[-2.6,.25,.25,-.25]],C.pink),
     ...[0,1,2].map(i=>{const q=(x,y,z)=>{const a=i*2.0944;return[x*Math.cos(a)-y*Math.sin(a),x*Math.sin(a)+y*Math.cos(a),z]};
       return plate([q(-.35,.6,.3),q(.35,.6,-.9),q(.9,3.1,-1.7),q(.1,3.6,.9)],C.pink)})])},
   // gunship: armoured block with two pincer pods; takes four hits
-  hammer:{r:4.8,hp:4,pts:2500,col:C.amber,jets:[[-4.4,0,-3.6],[4.4,0,-3.6],[0,0,-3.2]],muz:[[-4.4,0,4.6],[4.4,0,4.6]],m:ship([
+  hammer:{r:4.8,hp:4,pts:2500,col:C.amber,jets:[[-4.4,0,-3.6],[4.4,0,-3.6],[0,0,-3.2]],muz:[[-4.4,0,4.6],[4.4,0,4.6]],speed:26,m:ship([
     hull([[2.6,1.1,.5,-.7],[1,2,1.3,-1.2],[-1.8,2.2,1.5,-1.3],[-3.2,1.2,.9,-.8]],C.amber),
     hull([[2.75,.55,.2,-.35],[2.4,.7,.35,-.5]],C.red),
     hull([[3,.7,.7,-.7],[.5,1.15,1.1,-1.1],[-2.4,1.1,1,-1],[-3.6,.6,.6,-.6]],C.amber,4.4),
@@ -226,10 +228,11 @@ function audio(){ if(!ac){const AC=window.AudioContext||window.webkitAudioContex
 function tone(type,f0,f1,t,v,at=0){if(!ac||muted)return;const o=ac.createOscillator(),g=ac.createGain(),s=ac.currentTime+at;o.type=type;
   o.frequency.setValueAtTime(f0,s);o.frequency.exponentialRampToValueAtTime(Math.max(f1,1),s+t);g.gain.setValueAtTime(v,s);g.gain.exponentialRampToValueAtTime(.0008,s+t);
   o.connect(g);g.connect(master);o.start(s);o.stop(s+t+.02)}
-function hiss(f0,f1,t,v){if(!ac||muted)return;const o=ac.createBufferSource(),q=ac.createBiquadFilter(),g=ac.createGain(),s=ac.currentTime;o.buffer=noise;o.loop=true;q.type='lowpass';
+function hiss(f0,f1,t,v,side=0){if(!ac||muted)return;const o=ac.createBufferSource(),q=ac.createBiquadFilter(),g=ac.createGain(),s=ac.currentTime;o.buffer=noise;o.loop=true;q.type='lowpass';
   q.frequency.setValueAtTime(f0,s);q.frequency.exponentialRampToValueAtTime(f1,s+t);g.gain.setValueAtTime(v,s);g.gain.exponentialRampToValueAtTime(.0008,s+t);
-  o.connect(q);q.connect(g);g.connect(master);o.start(s);o.stop(s+t)}
+  o.connect(q);q.connect(g);if(side&&ac.createStereoPanner){const p=ac.createStereoPanner();p.pan.value=side;g.connect(p);p.connect(master)}else g.connect(master);o.start(s);o.stop(s+t)}
 const sfx={zap(){tone('square',1500,180,.11,.09)},pop(){hiss(5000,200,.35,.5);tone('sawtooth',300,40,.3,.2)},tick(){tone('triangle',900,1700,.07,.22)},
+  whoosh(p){hiss(1400,160,.8,.5,p);tone('sawtooth',210,60,.7,.09)},
   hurt(){hiss(1500,60,.6,.9);tone('square',160,35,.5,.35)},big(){hiss(6000,40,2.6,1);tone('sawtooth',120,20,2.2,.5);tone('sine',70,22,2.6,.8)},
   up(){[392,494,587,784].forEach((f,i)=>tone('triangle',f,f,.22,.25,i*.09))},warn(){tone('square',520,520,.12,.14);tone('square',390,390,.16,.14,.14)}};
 let mStep=0,mNext=0; // small sequencer: original bass line, tighter in the trench
@@ -268,7 +271,7 @@ function shoot(from,z0){const max=2+S.wave;if(burrs.length>=max||S.phase=='over'
 
 // everything you can shoot this frame: position, radius, what happens
 function targets(){const T=[];
-  for(const k of kites)if(!k.dead&&k.z>-TUNE.space.range){const D=SHIPS[k.type];T.push({o:k,x:k.x,y:k.y,z:k.z,r:D.r*TUNE.space.scale,hit(){if(--k.hp>0){k.flash=.1;add(100);sfx.tick();return}k.dead=1;add(D.pts);S.kills++;burst(D.m,k,k.R,TUNE.space.scale,D.col,k.type=='hammer'?20:14);sfx.pop()}})}
+  for(const k of kites)if(!k.dead&&k.t>0&&Math.hypot(k.x-S.x,k.y-S.y,k.z)<TUNE.space.range){const D=SHIPS[k.type];T.push({o:k,x:k.x,y:k.y,z:k.z,r:D.r*TUNE.space.scale,hit(){if(--k.hp>0){k.flash=.1;add(100);sfx.tick();return}k.dead=1;add(D.pts);S.kills++;burst(D.m,k,k.R,TUNE.space.scale,D.col,k.type=='hammer'?20:14);sfx.pop()}})}
   for(const b of burrs)if(!b.dead)T.push({o:b,x:b.x,y:b.y,z:b.z,r:1.3,hit(){b.dead=1;add(50);burst(BURR,b,rot(0,0,0),1,C.red,9);sfx.tick()}});
   for(const t of towers)if(t.cap)T.push({o:t,x:t.x,y:t.top+1,z:t.z,r:1.9,hit(){t.cap=0;add(200);burst(GUN,{x:t.x,y:t.top+1,z:t.z},rot(0,0,0),1.2,C.amber);sfx.pop()}});
   for(const g of guns)if(!g.dead)T.push({o:g,x:g.x,y:g.y,z:g.z,r:1.6,hit(){g.dead=1;add(150);burst(GUN,g,g.R,1.1,C.pink);sfx.pop()}});
@@ -280,7 +283,7 @@ function targets(){const T=[];
 const LX=[-4.6,4.6,-4.6,4.6],LY=[3.4,3.4,-3.4,-3.4];
 function fire(o,d,muzzles){ // instant-hit shot with a little aim help; lasers drawn from the muzzles
   let best=null,bs=0;
-  for(const t of targets()){if(t.z>-2)continue;const v=[t.x-o[0],t.y-o[1],t.z-o[2]],l=Math.hypot(...v);if(l>240)continue;
+  for(const t of targets()){const v=[t.x-o[0],t.y-o[1],t.z-o[2]],l=Math.hypot(...v);if(l>240||l<4)continue;
     const a=Math.acos(clamp((v[0]*d[0]+v[1]*d[1]+v[2]*d[2])/l,-1,1)),s=a-(t.r/l+TUNE.assist);if(s<bs){bs=s;best=t}}
   const e=best?[best.x,best.y,best.z]:[o[0]+d[0]*150,o[1]+d[1]*150,o[2]+d[2]*150];
   for(const m of muzzles)beams.push({a:m,b:e,t:.09});sfx.zap();if(best)best.hit();return!!best}
@@ -298,16 +301,10 @@ function update(dt){
     const quota=TUNE.space.kills+TUNE.space.killsPerWave*(W-1);next-=dt;
     if(S.t>2&&next<=0&&S.kills<quota&&kites.length<TUNE.space.maxKites+(W>>1)){next=rnd(.5,1.2);
       const c=S.squad=(S.squad||0)+1,type=c%5==0?'hammer':c%3==2?'wasp':'talon',big=type=='hammer',m=type=='wasp'?3:1;
-      const path={x0:rnd(-70,70),y0:rnd(-30,40),ax:big?rnd(5,9):rnd(9,19),ay:big?rnd(2,4):rnd(4,8),f:big?.6:type=='wasp'?rnd(1.5,1.9):rnd(.9,1.4),p:rnd(0,6),zn:-rnd(big?46:34,big?56:54),stay:big?9:rnd(5,8)};
-      for(let i=0;i<m;i++)kites.push({...path,type,hp:SHIPS[type].hp,flash:0,t:-i*.42,gun:rnd(1.8,3)+i*.7,x:0,y:0,z:-230,R:rot(0,0,0)})}
+      squad(type,m,c)}
     if(S.kills>=quota&&S.t>4){add(2000);phase('flats');return}
   }
-  for(const k of kites){k.t+=dt;k.flash-=dt;if(k.t<=0)continue;const u=clamp(k.t/2.4,0,1),e=u*u*(3-2*u),out=Math.max(0,k.t-2.4-k.stay),px=k.x;
-    const wx=Math.sin(k.t*k.f+k.p)*k.ax,wy=Math.sin(k.t*k.f*1.3+k.p*2)*k.ay;
-    k.x=k.x0*(1-e)+wx*e+Math.sign(wx)*out*out*9;k.y=k.y0*(1-e)+wy*e+out*out*4;k.z=-230+(230+k.zn)*e+out*34;
-    const vx=(k.x-px)/dt;k.bank=(k.bank||0)+(clamp(-vx*.04,-1.1,1.1)-(k.bank||0))*Math.min(1,dt*6); // nose on you, rolling into turns
-    k.R=rot(Math.atan2(S.x-k.x,Math.max(8,-k.z))+clamp(vx*.02,-.6,.6),Math.asin(clamp((k.y-S.y)/Math.hypot(k.z,20),-.8,.8)),SHIPS[k.type].rotor?k.t*5:k.bank);
-    k.gun-=dt;if(k.gun<0&&!out){k.gun=rnd(1.8,3.4)/(1+W*.12)*(k.type=='wasp'?1.7:1);for(const g of k.type=='hammer'?SHIPS.hammer.muz:[SHIPS[k.type].muz[0]]){const p=mv(k.R,g.map(a=>a*TUNE.space.scale));shoot({x:k.x+p[0],y:k.y+p[1],z:k.z+p[2]})}}if(k.z>4)k.dead=1}
+  for(const k of kites)fly(k,dt);
   kites=kites.filter(k=>!k.dead);
   if(ph=='flats'){S.dist+=mvz;
     if(S.dist>next&&S.t<TUNE.flats.time-3.5){next=S.dist+Math.max(20,34-W*2);const at=Math.random()<.45?S.x+rnd(-3,3):S.x+rnd(-32,32);
@@ -327,11 +324,38 @@ function update(dt){
   for(const g of guns){g.z+=mvz;g.t-=dt;if(g.t<0&&g.z<-50){g.t=rnd(1.5,3);shoot(g)}if(g.z>2)g.dead=1}
   guns=guns.filter(g=>!g.dead);towers=towers.filter(t=>t.z<4);gates=gates.filter(g=>g.z<4);
   for(const b of burrs){b.r+=dt*6;b.x+=b.v[0]*dt;b.y+=b.v[1]*dt;b.z+=b.v[2]*dt;
-    if(b.z>-.6&&!b.dead){b.dead=1;if(Math.hypot(b.x-S.x,b.y-S.y)<1.7)hurt('SHIELD HIT')}}
+    const v=b.v,p=[b.x-S.x,b.y-S.y,b.z],t=(p[0]*v[0]+p[1]*v[1]+p[2]*v[2])/(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]); // t>0: it has passed its closest point
+    if(t>0&&!b.dead){b.dead=1;if(Math.hypot(p[0]-v[0]*t,p[1]-v[1]*t,p[2]-v[2]*t)<1.7)hurt('SHIELD HIT')}}
   burrs=burrs.filter(b=>!b.dead);
   if(ph=='boom'&&S.t>4.6){S.wave++;phase('space')}
   music();
 }
+/* Raiders fly between waypoints placed around you: az is the angle to the side, el the angle up, d the distance.
+   They come in from the front, from either side, or from behind over (or under) your head. */
+const spot=(az,el,d)=>[S.x+Math.sin(az)*Math.cos(el)*d,S.y+Math.sin(el)*d,-Math.cos(az)*Math.cos(el)*d];
+function squad(type,m,c){const T=TUNE.space,A=S.vr?T.arcVR:T.arc,big=type=='hammer',D=SHIPS[type];
+  const how=big?'side':['over','left','right','front','over','right','left'][(c-1)%7],side=how=='left'?-1:how=='right'?1:Math.random()<.5?-1:1,up=Math.random()<.7?1:-1;
+  const from=how=='over'?[S.x+side*rnd(5,10),S.y+up*rnd(10,13),55]:how=='front'?spot(rnd(-.3,.3),rnd(0,.3),220):spot(side*(S.vr?2.1:1.5),rnd(-.1,.35),130);
+  const way=how=='over'?[[side*.15,up*.08,85]]:[];let q=how=='front'||how=='over'?side:-side; // side attackers cross to the far side first
+  for(let i=0;i<(big?3:5);i++){way.push([q*rnd(.45,1)*A,rnd(-.22,.38),big?rnd(46,58):rnd(32,54)]);q=-q}
+  for(let i=0;i<m;i++){const o=[(i%2?1:-1)*i*3,i*2.5,0];
+    kites.push({type,hp:D.hp,flash:0,t:-i*.4,gun:rnd(1.4,2.4)+i*.6,x:from[0]+o[0],y:from[1]+o[1],z:from[2],v:null,way:way.slice(),o,leg:0,face:0,bank:0,yaw:null,R:rot(0,0,0),arc:A+.15,side})}}
+function fly(k,dt){k.t+=dt;k.flash-=dt;if(k.t<=0)return;const D=SHIPS[k.type],px=k.x-S.x,py=k.y-S.y,d=Math.hypot(px,py,k.z);k.leg+=dt;
+  let g;if(k.way.length){const w=k.way[0];g=spot(...w);g[0]+=k.o[0];g[1]+=k.o[1];
+    if(Math.hypot(g[0]-k.x,g[1]-k.y,g[2]-k.z)<13||k.leg>4.5){k.way.shift();k.leg=0;if(!k.way.length)k.out=Math.sign(px)||k.side}}
+  else{g=spot(k.out*2.5,.35,240);if(d>150||k.leg>6){k.dead=1;return}} // done: peel off past you
+  const to=[g[0]-k.x,g[1]-k.y,g[2]-k.z],l=Math.hypot(...to)||1,sp=D.speed*(d>85||k.out?1.9:1)*(1+S.wave*.04),v=k.v||(k.v=to.map(a=>a/l*sp)),e=Math.min(1,dt*2);
+  for(let i=0;i<3;i++)v[i]+=(to[i]/l*sp-v[i])*e;
+  if(d<20&&k.t>1.5){const p=(20-d)*dt*14/d;v[0]+=px*p;v[1]+=(py+4)*p;v[2]+=k.z*p} // close, but never through the cockpit
+  k.x+=v[0]*dt;k.y+=v[1]*dt;k.z+=v[2]*dt;
+  if(!k.near&&d<34){k.near=1;sfx.whoosh(pan(px,k.z))}
+  const armed=k.z<0&&Math.abs(Math.atan2(px,-k.z))<k.arc&&d<95&&!k.out;if(armed)k.gun-=dt;
+  k.face+=((armed&&k.gun<.8?1:0)-k.face)*Math.min(1,dt*7); // flies nose first, then swings its nose onto you to shoot
+  const vl=Math.hypot(...v)||1,n=[v[0]/vl*(1-k.face)-px/d*k.face,v[1]/vl*(1-k.face)-py/d*k.face,v[2]/vl*(1-k.face)-k.z/d*k.face],nl=Math.hypot(...n)||1,yaw=Math.atan2(n[0],n[2]);
+  let turn=yaw-(k.yaw??yaw);turn=Math.atan2(Math.sin(turn),Math.cos(turn))/dt;k.yaw=yaw;k.bank+=(clamp(-turn*.7,-1.25,1.25)-k.bank)*Math.min(1,dt*5);
+  k.R=rot(yaw,-Math.asin(clamp(n[1]/nl,-1,1)),D.rotor?k.t*5:k.bank);
+  if(k.gun<0){k.gun=rnd(1.8,3.4)/(1+S.wave*.12)*(D.rotor?1.7:1);for(const m of k.type=='hammer'?D.muz:[D.muz[0]]){const p=mv(k.R,m.map(a=>a*TUNE.space.scale));shoot({x:k.x+p[0],y:k.y+p[1],z:k.z+p[2]})}}}
+const pan=(x,z)=>clamp(Math.sin(Math.atan2(x,-z)-(S.look||0)),-1,1);
 function gate(){ // solid blocks in the trench: x -8..8, y -6..7
   const k=['low','high','left','right','low','high'].concat(S.wave>1?['mid','post']:[]),t=k[Math.random()*k.length|0],b={z:-260,x0:-8,x1:8,y0:-6,y1:7};
   if(t=='low')b.y1=rnd(-1.2,.4);if(t=='high')b.y0=rnd(-.4,1);if(t=='left')b.x1=rnd(-1,1.4);if(t=='right')b.x0=rnd(-1.4,1);
@@ -349,7 +373,7 @@ function steer(dt){
   S.x+=clamp((tx-S.x)*k,-v*dt,v*dt);S.y+=clamp((ty-S.y)*k,-v*dt,v*dt)}
 
 /* ---------- 7 DRAW ---------- */
-let W=1,H=1,tv=1,th=1,P=new Float32Array(16),camR=rot(0,0,0),hudFrom=0;
+let W=1,H=1,tv=1,th=1,P=new Float32Array(16),camR=rot(0,0,0),camY=0,camP=0,hudFrom=0;
 function size(){const r=cv.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);W=Math.max(1,r.width);H=Math.max(1,r.height);
   if(!xr){cv.width=W*d;cv.height=H*d}
   th=Math.max(Math.tan(.55),Math.tan(.6)*W/H);tv=th*H/W;const N=.1,Z=5000;P.fill(0);P[0]=1/th;P[5]=1/tv;P[10]=(Z+N)/(N-Z);P[11]=-1;P[14]=2*Z*N/(N-Z)}
@@ -386,7 +410,7 @@ function world(){
   }
   for(const k of kites)if(k.t>0)drawShip(k);
   for(const g of guns)model(GUN,g,g.R,1.1,C.pink,1);
-  for(const b of burrs){model(BURR,b,rot(0,0,b.r),1.1,C.red,1.2);model(BURR,b,rot(0,0,-b.r),.5,C.amber,1.2)}
+  for(const b of burrs){const y=Math.atan2(S.x-b.x,-b.z),p=Math.asin(clamp((b.y-S.y)/(Math.hypot(b.x-S.x,b.y-S.y,b.z)||1),-1,1));model(BURR,b,rot(y,p,b.r),1.1,C.red,1.2);model(BURR,b,rot(y,p,-b.r),.5,C.amber,1.2)}
   for(const d of debris)seg(...d.a,...d.b,d.c,d.life/d.max);
   for(const b of beams)seg(...b.a,...b.b,C.red,1.3,1.3);
 }
@@ -416,14 +440,21 @@ function hudFlat(){
       for(let j=0;j<10;j++){const p=j/10*6.283,o=(j+1)/10*6.283;seg(fx+Math.cos(p)*q,fy+Math.sin(p)*q,z,fx+Math.cos(o)*q,fy+Math.sin(o)*q,z,C.cyan,.9)}
       for(const s of[-1,1])seg(fx+s*q,fy,z,fx+s*q*2.2,fy,z,C.cyan,.9)}
     for(const s of[-1,1]){const a=s*th*.98,b=s*th*.8;seg(a,-tv,z,b,-tv*.86,z,C.cyan,.8);seg(s*th*.62,-tv,z,b,-tv*.86,z,C.cyan,.8)}}
+  if(S.phase=='space'&&!S.paused)for(const o of[...kites,...burrs]){if(o.t<=0)continue; // arrows at the edge for anything out of view
+    const e=mvT(camR,[o.x-S.x,o.y-S.y,o.z]),f=Math.max(.01,-e[2]),behind=e[2]>-1,u=e[0]/f/th,w=e[1]/f/tv;if(!behind&&Math.abs(u)<1&&Math.abs(w)<1)continue;
+    if(o.type&&o.z>0&&o.t<1)continue;
+    const a=Math.atan2(e[1],e[0]),X=clamp(Math.cos(a)*1.6,-1,1)*(th-px(16)),Y=clamp(Math.sin(a)*1.6,-.72,.72)*(tv-px(16)),q=px(11),c=o.type?(o.gun<.6?C.red:C.amber):C.red,p=(k,m)=>[X+Math.cos(a+k)*q*m,Y+Math.sin(a+k)*q*m];
+    const A=p(0,1),B=p(2.5,1),D=p(-2.5,1);seg(...A,z,...B,z,c,1);seg(...A,z,...D,z,c,1);seg(...B,z,...D,z,c,1)}
   if(S.inv>.9)box(-th*.985,-tv*.985,th*.985,tv*.985,z,C.red,(S.inv-.9)*1.6,2.4);
 }
 function hudVR(){ // everything sits still around the seat: a fixed cockpit keeps stomachs happy
   const X=S.x,Y=S.y,c=S.inv>.6?C.red:C.cyan,k=.55,s=(a,b,d,e,f,g)=>seg(X+a,Y+b,d,X+e,Y+f,g,c,k);
   for(const q of[-1,1]){s(q*.75,-.55,-.7,q*.55,-.5,-1.3);s(q*.55,-.5,-1.3,q*.22,-.62,-3);s(q*.75,-.55,-.7,q*1.05,.15,-.75);s(q*1.05,.15,-.75,q*.7,1.05,-.9);s(q*.55,-.5,-1.3,q*.55,-.85,-1.1)}
   s(-.55,-.5,-1.3,.55,-.5,-1.3);s(-.55,-.85,-1.1,.55,-.85,-1.1);s(-.22,-.62,-3,.22,-.62,-3);s(-.7,1.05,-.9,.7,1.05,-.9);
-  text(String(S.score),X-.48,Y-.62,-1.18,.0125,C.white,1,0,.7);text('WAVE '+S.wave,X+.48,Y-.62,-1.18,.009,C.amber,1,1,.6);
+  text(String(S.score),X-.48,Y-.62,-1.18,.0092,C.white,1,0,.7);text('WAVE '+S.wave,X+.48,Y-.62,-1.18,.009,C.amber,1,1,.6);
   shieldRow(X-.2,Y-.78,-1.13,.05,.07);
+  if(S.phase=='space'){const R=.085,cy=Y-.6,zz=-1.17,ring=(r,k)=>{for(let j=0;j<20;j++){const a=j/20*6.283,b=(j+1)/20*6.283;seg(X+Math.cos(a)*r,cy+Math.sin(a)*r,zz,X+Math.cos(b)*r,cy+Math.sin(b)*r,zz,C.cyan,k,.6)}}; // radar: you are the middle, ahead is up
+    ring(R,.7);ring(R/2,.3);for(const o of[...kites,...burrs])if(!(o.t<=0)){const dx=o.x-S.x,l=Math.hypot(dx,o.z)||1,u=Math.min(1,l/110)*R,x=X+dx/l*u,y=cy-o.z/l*u,q=o.type?.006:.003;seg(x-q,y,zz,x+q,y,zz,!o.type||o.gun<.6?C.red:SHIPS[o.type].col,1.4,1.3)}}
   if(title()){text('TRENCH RUNNER',X,Y+3.4,-16,.17,C.amber,1,.5,1.2);text('PULL A TRIGGER TO FLY',X,Y+1.9,-16,.075,C.white);
     }
   if(title()||S.paused){text(VRN[S.vrMode],X,Y+1.1,-16,.055,C.cyan);text('B OR Y CHANGES STEERING',X,Y+.45,-16,.045,C.dim,2.2)}
@@ -478,7 +509,8 @@ const VRN=['THUMBSTICK STEERS. BOTH HANDS SHOOT.','LEFT HAND TILTS TO STEER. RIG
 let hadB=false,xr=null,space=null,last=0,hands=[],held={},pressed={},hadBtn=false;
 function frame(t){if(xr)return;requestAnimationFrame(frame);const dt=clamp((t-last)/1000,.001,.05);last=t;step(dt)}
 function step(dt){S.stick=null;flatInput(dt);update(dt);
-  const j=S.shake*.03,cx=RIFF[S.phase]?1:0,[hx,hy]=helm();camR=rot(-hx*.1*cx+rnd(-j,j),hy*.07*cx+rnd(-j,j),-hx*.09*cx);
+  const j=S.shake*.03,cx=RIFF[S.phase]?1:0,[hx,hy]=helm(),sp=S.phase=='space',ce=Math.min(1,dt*7);
+  camY+=(hx*cx*(sp?TUNE.space.look:.1)-camY)*ce;camP+=(hy*cx*(sp?.24:.07)-camP)*ce;S.look=camY;camR=rot(-camY+rnd(-j,j),camP+rnd(-j,j),-hx*(sp?.15:.09)*cx);
   build(false);gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,cv.width,cv.height);clearGL();
   const R=camR,p=[S.x,S.y,0],V=new Float32Array([R[0],R[1],R[2],0,R[3],R[4],R[5],0,R[6],R[7],R[8],0,
     -(R[0]*p[0]+R[3]*p[1]),-(R[1]*p[0]+R[4]*p[1]),-(R[2]*p[0]+R[5]*p[1]),1]),w=6.2/(H/2)*tv;
@@ -502,6 +534,7 @@ function xrFrame(t,f){if(!xr)return;xr.requestAnimationFrame(xrFrame);const dt=c
   if(btnB&&!hadB){S.vrMode=(S.vrMode+1)%3;neutral=null;save('vrMode',S.vrMode);if(!title()&&!S.paused)say('STEERING CHANGED',VRN[S.vrMode],2.5)}hadB=btnB;
   if(tilt&&!(stick&&Math.hypot(...stick)>.15))stick=[tilt[0],-tilt[1]];
   S.stick=stick;if(!stick&&hands.length){S.aimX=clamp(ax/hands.length,-1,1);S.aimY=clamp(ay/hands.length,-1,1)}
+  {const m=pose.transform.matrix;S.look=Math.atan2(-m[8],m[10])}
   update(dt);build(true);
   const L=xr.renderState.baseLayer;gl.bindFramebuffer(gl.FRAMEBUFFER,L.framebuffer);gl.viewport(0,0,L.framebufferWidth,L.framebufferHeight);clearGL();
   for(const v of pose.views){const r=L.getViewport(v);gl.viewport(r.x,r.y,r.width,r.height);const M=new Float32Array(v.transform.inverse.matrix);
@@ -519,7 +552,7 @@ $('vr').onclick=enterVR;
 try{navigator.xr?.isSessionSupported('immersive-vr').then(ok=>{$('vr').hidden=!ok},()=>{})}catch{}
 S.vrMode=clamp(load('vrMode'),0,2);setMode(clamp(load('mode'),0,touch()?2:1));S.msgT=0;
 new ResizeObserver(size).observe($('view'));size();
-window.TR={S,rot,get kites(){return kites},TUNE,targets,step,size,get gates(){return gates},get towers(){return towers},get burrs(){return burrs},get n(){return n},get th(){return th},get tv(){return tv},phase,update}; // for tests and tinkering
+window.TR={S,mvT,squad,get camR(){return camR},rot,get kites(){return kites},TUNE,targets,step,size,get gates(){return gates},get towers(){return towers},get burrs(){return burrs},get n(){return n},get th(){return th},get tv(){return tv},phase,update}; // for tests and tinkering
 if(!location.hash.includes('manual'))requestAnimationFrame(frame);
 }
 </script>
