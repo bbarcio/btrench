@@ -1,6 +1,6 @@
 # Trench Runner
 
-A vector-style cockpit shooter in one `index.html`, with no libraries. Dogfight, dodge the towers, run the trench, break the Harrow's heart.
+A vector-style cockpit shooter in one `index.html`, with no libraries. Dogfight, dodge the towers, run the trench, destroy the fortress core.
 
 Play: https://bbarcio.github.io/btrench/
 

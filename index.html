@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Trench Runner</title>
-<meta name="claude:search" content="Trench Runner is a playable 3D arcade shooter drawn in glowing vector lines, in the style of 1980s cockpit games. Fly through a space dogfight, weave between towers, then race down a trench and break the machine's heart. Plays on phones, iPads and computers, with a VR mode for headset browsers. Also known as a vector space shooter, trench run or rail shooter game.">
+<meta name="claude:search" content="Trench Runner is a playable 3D arcade shooter drawn in glowing vector lines, in the style of 1980s cockpit games. Fly through a space dogfight, weave between towers, then race down a trench and destroy the fortress core. Plays on phones, iPads and computers, with a VR mode for headset browsers. Also known as a vector space shooter, trench run or rail shooter game.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -65,7 +65,7 @@ button[hidden]{display:none}
 {
 'use strict';
 /* ============================================================
-   TRENCH RUNNER  v0.3.2  -  one file, no libraries
+   TRENCH RUNNER  v0.3.3  -  one file, no libraries
    1 TUNE     numbers to play with
    2 GL       every line on screen is one glowing quad, one draw call
    3 FONT     stroke letters
@@ -164,7 +164,7 @@ const mdl=(v,e)=>({v,e});
 const BURR=(()=>{const v=[[0,0,0]],e=[];for(let i=0;i<8;i++){const a=i*Math.PI/4,r=i%2?.55:1.15;v.push([Math.cos(a)*r,Math.sin(a)*r,0])}
   for(let i=0;i<8;i++)e.push([i+1,(i+1)%8+1]);return mdl(v,e)})();
 const GUN=mdl([[-1,-1,0],[1,-1,0],[1,1,0],[-1,1,0],[0,0,1.8],[0,0,3]],[[0,1],[1,2],[2,3],[3,0],[0,4],[1,4],[2,4],[3,4],[4,5]]);
-const HARROW=(()=>{ // a planet-eating drill, shaped like a spinning top
+const FORTRESS=(()=>{ // the enemy fortress, shaped like a spinning top
   const v=[],e=[],N=12,R=[[70,6],[52,26],[40,40],[24,58],[14,34],[2,64],[-12,44],[-34,30],[-62,14],[-92,2]];
   R.forEach(([y,r],j)=>{for(let i=0;i<N;i++){const a=i/N*Math.PI*2+j*.12;v.push([Math.cos(a)*r,y,Math.sin(a)*r]);
     e.push([j*N+i,j*N+(i+1)%N]);if(j&&i%2==0)e.push([j*N+i,(j-1)*N+i])}});return mdl(v,e)})();
@@ -253,8 +253,8 @@ function phase(p){S.phase=p;S.t=0;kites=[];burrs=[];towers=[];gates=[];guns=[];n
   if(p=='flats'){S.speed=TUNE.flats.speed+TUNE.flats.speedPerWave*(S.wave-1);say('THE FLATS','DODGE THE TOWERS')}
   if(p=='trench'){S.speed=TUNE.trench.speed+TUNE.trench.speedPerWave*(S.wave-1);S.len=Math.min(TUNE.trench.len+TUNE.trench.lenPerWave*(S.wave-1),1900);
     core={latch:[1,1,1,1],hp:3,open:0};next=130;say('THE TRENCH','FLY THROUGH THE GAPS')}
-  if(p=='boom'){sfx.big();S.shields=Math.min(TUNE.shields,S.shields+1);add(25000);say('THE HARROW IS BROKEN','SHIELD RESTORED',4);
-    const v=place(HARROW,{x:0,y:0,z:-260},rot(0,.4,.3),1);for(const[a,b]of HARROW.e)shard(v[a],v[b],C.amber,rnd(20,70),rnd(2.5,4.5),[0,0,-260])}
+  if(p=='boom'){sfx.big();S.shields=Math.min(TUNE.shields,S.shields+1);add(25000);say('FORTRESS DESTROYED','SHIELD RESTORED',4);
+    const v=place(FORTRESS,{x:0,y:0,z:-260},rot(0,.4,.3),1);for(const[a,b]of FORTRESS.e)shard(v[a],v[b],C.amber,rnd(20,70),rnd(2.5,4.5),[0,0,-260])}
   if(p=='over'){if(S.score>hi){hi=S.score;try{localStorage.setItem('trenchrunner.hi',hi)}catch{}}say('GAME OVER','',1e9)}}
 function start(){S.wave=1;S.score=0;S.shields=TUNE.shields;S.inv=0;S.x=S.y=S.aimX=S.aimY=S.stX=S.stY=S.vx=S.vy=0;neutral=null;S.paused=false;debris=[];sfx.up();phase('space')}
 function tap(){audio();if(S.paused){pause(false);return true}if(S.phase=='title'||S.phase=='over'&&S.t>1.2){start();return true}return false}
@@ -277,7 +277,7 @@ function targets(){const T=[];
   for(const g of guns)if(!g.dead)T.push({o:g,x:g.x,y:g.y,z:g.z,r:1.6,hit(){g.dead=1;add(150);burst(GUN,g,g.R,1.1,C.pink);sfx.pop()}});
   if(S.phase=='trench'&&core){const z=S.dist-S.len;if(z>-235){
     core.latch.forEach((l,i)=>{if(l)T.push({o:'l'+i,x:LX[i],y:LY[i],z,r:1.4,hit(){core.latch[i]=0;add(500);burst(GUN,{x:LX[i],y:LY[i],z},rot(0,0,0),1.2,C.amber);sfx.pop();
-      if(!core.latch.some(Boolean)){say('HEART OPEN','SHOOT IT!',2);sfx.up()}}})});
+      if(!core.latch.some(Boolean)){say('CORE OPEN','SHOOT IT!',2);sfx.up()}}})});
     if(!core.latch.some(Boolean))T.push({o:'core',x:0,y:0,z,r:2,hit(){sfx.tick();add(500);if(--core.hp<=0)phase('boom')}})}}
   return T}
 const LX=[-4.6,4.6,-4.6,4.6],LY=[3.4,3.4,-3.4,-3.4];
@@ -318,7 +318,7 @@ function update(dt){
     if(S.dist>next-0&&left>400){next=S.dist+gap;gates.push(gate())}
     if(S.dist>nextGun&&left>330){nextGun=S.dist+rnd(55,100)/(1+W*.1);const s=Math.random()<.5?-1:1;guns.push({x:s*7.6,y:rnd(-4,4.5),z:-260,t:rnd(1.4,3),R:rot(-s*1.1,0,0)})}
     for(const g of gates){const z=g.z;g.z+=mvz;if(z<0&&g.z>=0&&S.x+.6>g.x0&&S.x-.6<g.x1&&S.y+.45>g.y0&&S.y-.45<g.y1)hurt('HIT A BEAM')}
-    if(left<235&&!core.seen){core.seen=1;say('BREAK 4 LATCHES','THEN SHOOT THE HEART',2.6);sfx.warn()}
+    if(left<235&&!core.seen){core.seen=1;say('BREAK 4 LATCHES','THEN SHOOT THE CORE',2.6);sfx.warn()}
     const open=!core.latch.some(Boolean);core.open+=((open?1:0)-core.open)*Math.min(1,dt*6);
     if(left<5){hurt('MISSED IT');if(S.phase!='trench')return;const c=core;S.dist=0;S.len=520;S.speed=TUNE.trench.speed;gates=[];guns=[];burrs=[];next=60;nextGun=30;core=c;c.seen=0;say('MISSED IT','COMING AROUND AGAIN',2.2)}}
   for(const g of guns){g.z+=mvz;g.t-=dt;if(g.t<0&&g.z<-50){g.t=rnd(1.5,3);shoot(g)}if(g.z>2)g.dead=1}
@@ -405,7 +405,7 @@ function world(){
         LX.forEach((x,j)=>{if(core.latch[j]){model(GUN,{x,y:LY[j],z},rot(0,0,spin),1.1,C.amber,1.1);seg(x*.85,LY[j]*.8,z,x*.5,LY[j]*.6,z,C.amber,.8)}else box(x-.6,LY[j]-.6,x+.6,LY[j]+.6,z,C.dim,1)})}}
   }else{
     for(const s of stars){const l=ph=='boom'?.5:1.6;seg(s.x,s.y,s.z,s.x,s.y,s.z-l,C.white,.35+.4*(1+s.z/600),.55)}
-    if(ph!='boom'){const u=ph=='space'?clamp(S.t/45,0,1):.35;model(HARROW,{x:ph=='title'||ph=='over'?0:55-55*u,y:ph=='title'||ph=='over'?-52:35-30*u,z:-620+(ph=='title'||ph=='over'?170:330*u)},rot(spin*.25,.35,.28),1,C.amber,ph=='space'?.16:.34,.7)}
+    if(ph!='boom'){const u=ph=='space'?clamp(S.t/45,0,1):.35;model(FORTRESS,{x:ph=='title'||ph=='over'?0:55-55*u,y:ph=='title'||ph=='over'?-52:35-30*u,z:-620+(ph=='title'||ph=='over'?170:330*u)},rot(spin*.25,.35,.28),1,C.amber,ph=='space'?.16:.34,.7)}
     else for(let i=0;i<3;i++){const r=(S.t-.15*i)*75,k=1-S.t/3.2;if(r>0&&k>0)for(let j=0;j<40;j++){const a=j/40*6.283,b=(j+1)/40*6.283;seg(Math.cos(a)*r,Math.sin(a)*r*.35,-260,Math.cos(b)*r,Math.sin(b)*r*.35,-260,i%2?C.pink:C.amber,k)}}
   }
   for(const k of kites)if(k.t>0)drawShip(k);
@@ -428,7 +428,7 @@ function hudFlat(){
   shieldRow(th-px(14)-px(19)*TUNE.shields+px(5),top-px(14),z,px(14),px(19));
   if(title()){const wide=W>H*1.1,a=wide?['TRENCH RUNNER']:['TRENCH','RUNNER'],s=fit(a[0],14);
     a.forEach((l,i)=>text(l,0,tv*.42-i*s*8,z,s,C.amber,1,.5,1.3));
-    const m=['THE HARROW EATS PLANETS.','FLY IN. BREAK ITS HEART.'],q=fit(m[0],2.6);m.forEach((l,i)=>text(l,0,-tv*.52-i*q*9,z,q,C.cyan,1,.5,.7));
+    const m=['FIGHT THROUGH THE FLEET.','DESTROY THE FORTRESS.'],q=fit(m[0],2.6);m.forEach((l,i)=>text(l,0,-tv*.52-i*q*9,z,q,C.cyan,1,.5,.7));
     if(S.time%1.1<.75)text('TAP TO FLY',0,-tv*.83,z,px(3.4),C.white,1,.5,.9)}
   const L=lines();if(L){const k=S.phase=='over'||S.paused?1:clamp(S.msgT*2,0,1),s=fit(L[0],5.5);text(L[0],0,tv*.46,z,s,C.amber,k,.5,1.1);
     if(L[1]){const q=fit(L[1],3);text(L[1],0,tv*.46-q*11,z,q,C.cyan,k,.5,.8)}}
